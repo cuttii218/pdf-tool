@@ -5,7 +5,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = abs('./lib/pdf.worker.min.mjs');
 const PDFOPT = { cMapUrl: abs('./lib/cmaps/'), cMapPacked: true, standardFontDataUrl: abs('./lib/standard_fonts/') };
 const PX = 96 / 72;           // 100% = 실제 크기
 const BASE = 1.036;           // NotoSansKR, line-height 1.2 에서 위쪽~기준선 비율(em)
-const FONTS = { sans: { file: './lib/fonts/NotoSansKR.ttf', base: 1.036 }, serif: { file: './lib/fonts/NotoSerifKR.ttf', base: 1.0325 } };
+const fetchBytes = f => async () => new Uint8Array(await (await fetch(f)).arrayBuffer());
+const FONTS = { sans: { css: 'NotoKR', base: 1.036, load: fetchBytes('./lib/fonts/NotoSansKR.ttf') }, serif: { css: 'NotoSerifKR', base: 1.0325, load: fetchBytes('./lib/fonts/NotoSerifKR.ttf') } };
 const isSerifName = n => /serif|batang|myeongjo|myungjo|mincho|times|명조|바탕|georgia|garamond|song/i.test(n || '') && !/sans/i.test(n || '');
 const LH = 1.2;
 
@@ -309,7 +310,7 @@ function drawOverlay(p) {
     } else if (a.type === 'text') {
       if (a.cover) { const r = normRect(vp.convertToViewportRectangle(a.cover)); ov.appendChild(div('an cover', r[0], r[1], r[2] - r[0], r[3] - r[1])); }
       const [x, y] = vp.convertToViewportPoint(a.ax, a.ay);
-      const d = document.createElement('div'); d.className = 'an tx' + (a.white ? ' wh' : '') + (a.font === 'serif' ? ' serif' : '');
+      const d = document.createElement('div'); d.className = 'an tx' + (a.white ? ' wh' : ''); d.style.fontFamily = `"${FONTS[fontOf(a)].css}", NotoKR, sans-serif`;
       d.dataset.aid = a.id;
       Object.assign(d.style, { left: x + 'px', top: y + 'px', fontSize: a.size * sc + 'px', color: a.color });
       const delta = (rotNow - a.rot + 360) % 360; if (delta) d.style.transform = `rotate(${delta}deg)`;
@@ -351,7 +352,7 @@ function bindOverlay(ov, pid) {
     if (S.tool === 'text') {
       ev.preventDefault();
       const [ax, ay] = vp.convertToPdfPoint(x, y - +$('fSize').value * sc * BASE * 0.7);
-      const a = { id: uid++, type: 'text', ax, ay, size: +$('fSize').value || 11, color: $('fColor').value, text: '', font: $('fFont').value, rot: absRot(p), white: false };
+      const a = { id: uid++, type: 'text', ax, ay, size: +$('fSize').value || 11, color: $('fColor').value, text: '', font: FONTS[$('fFont').value] ? $('fFont').value : 'sans', base: (FONTS[$('fFont').value] || FONTS.sans).base, rot: absRot(p), white: false };
       change(() => p.annots.push(a));
       editText(a.id, true);
     } else if (S.tool === 'white' || S.tool === 'hl') {
@@ -459,20 +460,20 @@ async function textLines(p) {
     const [a, b, c, d, e, f] = it.transform;
     if (Math.abs(b) > 0.01 || Math.abs(c) > 0.01 || a <= 0 || d <= 0) continue;
     const st = tc.styles[it.fontName] || {};
-    items.push({ x: e, y: f, w: it.width, h: Math.abs(d), s: it.str, serif: st.fontFamily === 'serif' || isSerifName(fontNames.get(it.fontName)) });
+    items.push({ x: e, y: f, w: it.width, h: Math.abs(d), s: it.str, fname: fontNames.get(it.fontName), serif: st.fontFamily === 'serif' || isSerifName(fontNames.get(it.fontName)) });
   }
   items.sort((u, v) => (v.y - u.y) || (u.x - v.x));
   const lines = [];
   for (const it of items) {
-    const L = lines.find(l => Math.abs(l.y - it.y) < it.h * 0.35 && it.x >= l.x1 - it.h * 0.3 && it.x - l.x1 < it.h * 1.5);
+    const L = lines.find(l => Math.abs(l.y - it.y) < it.h * 0.35 && it.x >= l.x1 - it.h * 0.3 && it.x - l.x1 < it.h * 0.6);
     if (L) { if (it.x - L.x1 > it.h * 0.18 && !/\s$/.test(L.text) && !/^\s/.test(it.s)) L.text += ' '; L.text += it.s; L.x1 = Math.max(L.x1, it.x + it.w); L.h = Math.max(L.h, it.h); }
-    else lines.push({ x0: it.x, x1: it.x + it.w, y: it.y, h: it.h, text: it.s, serif: it.serif });
+    else lines.push({ x0: it.x, x1: it.x + it.w, y: it.y, h: it.h, text: it.s, serif: it.serif, fname: it.fname });
   }
   const v0 = pr.getViewport({ scale: 1, rotation: 0 });
   return lines.map(l => {
     const [bx, by] = v0.convertToViewportPoint(l.x0, l.y);
     const [ax, ay] = v0.convertToPdfPoint(bx, by - BASE * l.h);
-    return { text: l.text.trim(), font: l.serif ? 'serif' : 'sans', size: +l.h.toFixed(2), rot: 0, ax, ay, cover: [l.x0 - 0.5, l.y - l.h * 0.28, l.x1 + 0.5, l.y + l.h * 0.92] };
+    return { kind: 'pdf', pdfFont: l.fname || '', text: l.text.trim(), font: l.serif ? 'serif' : 'sans', size: +l.h.toFixed(2), rot: 0, ax, ay, cover: [l.x0 - 0.5, l.y - l.h * 0.28, l.x1 + 0.5, l.y + l.h * 0.92] };
   });
 }
 let ocrWorker = null;
@@ -559,9 +560,13 @@ async function loadHints(p, force) {
   try { await getLines(p, force); } catch (err) { console.error(err); toast('글자를 인식하지 못했어요'); return; }
   const cur = pageOf(p.id); if (cur && S.tool === 'edit') drawOverlay(cur);
 }
-function useLine(pid, l) {
+async function useLine(pid, l) {
   const p = pageOf(pid); if (!p) return;
-  const a = { id: uid++, type: 'text', ax: l.ax, ay: l.ay, size: l.size, color: '#000000', text: l.text, orig: l.text, font: l.font || 'sans', rot: l.rot, white: true, cover: l.cover, lineKey: l.key };
+  let font = l.font || 'sans';
+  if (l.pdfFont) { const k = await resolveLocalFont(l.pdfFont); if (k) font = k; }
+  if (p.annots.some(x => x.lineKey === l.key)) return;
+  const a = { id: uid++, type: 'text', ax: l.ax, ay: l.ay, size: l.size, color: '#000000', text: l.text, orig: l.text, font: 'sans', base: BASE, kind: l.kind || 'ocr', rot: l.rot, white: true, cover: l.cover, lineKey: l.key };
+  setFontOf(p, a, font);
   change(() => p.annots.push(a));
   editText(a.id, false, true);
 }
@@ -576,6 +581,7 @@ function setTool(t) {
   $('view').className = 'tool-' + t;
   $('textOpts').classList.toggle('act', t === 'text' || t === 'edit');
   for (const p of S.pages) { drawOverlay(p); const e = els.get(p.id); if (e) t === 'edit' ? hintObs.observe(e.pg) : hintObs.unobserve(e.pg); }
+  if (t === 'edit') localFontList();
   if (t === 'edit') toast('점선 상자를 누르면 그 줄을 고칠 수 있어요. 스캔본은 처음에 글자 인식(OCR)을 해요.', 4000);
 }
 document.querySelectorAll('#tools button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
@@ -586,9 +592,9 @@ $('fColor').addEventListener('change', () => {
   const [p, a] = S.selAnnot != null ? findAnnot(S.selAnnot) : []; if (a && a.type === 'text') change(() => { a.color = $('fColor').value; });
 });
 $('fFont').addEventListener('change', () => {
-  const [p, a] = S.selAnnot != null ? findAnnot(S.selAnnot) : []; if (a && a.type === 'text') change(() => { a.font = $('fFont').value; });
+  const [p, a] = S.selAnnot != null ? findAnnot(S.selAnnot) : []; if (a && a.type === 'text') change(() => setFontOf(p, a, $('fFont').value));
 });
-function syncOpts(a) { if (!a || a.type !== 'text') return; $('fSize').value = a.size; $('fColor').value = a.color || '#000000'; $('fFont').value = a.font || 'sans'; }
+function syncOpts(a) { if (!a || a.type !== 'text') return; $('fSize').value = a.size; $('fColor').value = a.color || '#000000'; $('fFont').value = fontOf(a); }
 $('bOcr').onclick = async () => {
   const p = pageOf(S.cur); if (!p) return;
   if (S.tool !== 'edit') setTool('edit');
@@ -596,9 +602,241 @@ $('bOcr').onclick = async () => {
   await loadHints(p, true);
 };
 
+/* ---------- PC 글꼴 찾기 (Local Font Access) ---------- */
+const enc1 = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; };
+const dec1 = u => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return s; };
+let lfList = null;
+async function localFontList() {
+  if (lfList) return lfList;
+  if (!window.queryLocalFonts) return (lfList = []);
+  try { lfList = await queryLocalFonts(); } catch (e) { console.warn('PC 글꼴 사용 불가', e); lfList = []; }
+  return lfList;
+}
+const KO_FONTS = { '맑은고딕': 'malgungothic', '바탕': 'batang', '바탕체': 'batangche', '굴림': 'gulim', '굴림체': 'gulimche', '돋움': 'dotum', '돋움체': 'dotumche', '궁서': 'gungsuh', '궁서체': 'gungsuhche', '나눔고딕': 'nanumgothic', '나눔명조': 'nanummyeongjo', '함초롬바탕': 'hcrbatang', '함초롬돋움': 'hcrdotum' };
+function normName(s) {
+  s = (s || '').replace(/^[A-Z]{6}\+/, '').replace(/-\d+$/, '');
+  if (/[\x80-\xff]/.test(s)) { try { s = new TextDecoder('euc-kr').decode(enc1(s)); } catch {} }
+  let n = s.toLowerCase().replace(/[\s\-_,]/g, '');
+  n = KO_FONTS[n] || n;
+  for (let k = 0; k < 3; k++) n = n.replace(/(mt|ps|regular|ttf|otf|normal)$/, '');
+  return n;
+}
+function measureBase(css) {
+  const c = document.createElement('canvas').getContext('2d'); c.font = `100px "${css}"`;
+  const m = c.measureText('가Hg'); const a = m.fontBoundingBoxAscent, d = m.fontBoundingBoxDescent;
+  return a ? (LH * 100 - (a + d)) / 200 + a / 100 : BASE;
+}
+async function registerLocal(key, f) {
+  const bytes = new Uint8Array(await (await f.blob()).arrayBuffer());
+  let index = 0, fk = null;
+  try { fk = window.fontkit.create(bytes); if (fk.fonts) { index = Math.max(0, fk.fonts.findIndex(x => x.postscriptName === f.postscriptName)); fk = fk.fonts[index]; } } catch {}
+  if (fk && fk['OS/2'] && (fk['OS/2'].fsType & 0x0002)) return false; // 포함 금지 글꼴
+  const css = 'lf' + Object.keys(FONTS).length;
+  let ok = false;
+  for (const src of [bytes.buffer.slice(0), `local("${f.fullName}"), local("${f.postscriptName}")`]) {
+    try { const ff = new FontFace(css, src); await ff.load(); document.fonts.add(ff); ok = true; break; } catch {}
+  }
+  if (!ok) return false;
+  FONTS[key] = { css, base: measureBase(css), index, label: f.fullName, load: async () => bytes };
+  addFontOption(key, f.fullName + ' (PC)');
+  return true;
+}
+const lfCache = new Map();
+async function resolveLocalFont(pdfName) {
+  const want = normName(pdfName); if (!want) return null;
+  if (lfCache.has(want)) return lfCache.get(want);
+  const list = await localFontList(); let key = null;
+  if (list.length) {
+    const bold = /bold|black|heavy/.test(want);
+    let f = list.find(x => normName(x.postscriptName) === want) || list.find(x => normName(x.fullName) === want);
+    if (!f) {
+      const base = want.replace(/(bold|italic|oblique|light|medium|semibold)+$/, '');
+      f = list.find(x => normName(x.family) === base && (bold ? /bold/i.test(x.style) : /^(regular|normal|보통|standard|book)$/i.test(x.style)));
+    }
+    if (f) { key = 'local:' + f.postscriptName; if (!FONTS[key] && !(await registerLocal(key, f))) key = null; }
+  }
+  lfCache.set(want, key); return key;
+}
+function addFontOption(key, label) {
+  if ([...$('fFont').options].some(o => o.value === key)) return;
+  const o = document.createElement('option'); o.value = key; o.textContent = label; $('fFont').appendChild(o);
+}
+function fontOf(a) { return FONTS[a.font] ? a.font : 'sans'; }
+function setFontOf(p, a, key) {
+  if (!FONTS[key]) key = 'sans';
+  const nb = FONTS[key].base, ob = a.base ?? BASE;
+  if (Math.abs(nb - ob) > 1e-4) {
+    const v = vpOf(p, 1, a.rot); const [vx, vy] = v.convertToViewportPoint(a.ax, a.ay);
+    [a.ax, a.ay] = v.convertToPdfPoint(vx, vy + (ob - nb) * a.size);
+  }
+  a.font = key; a.base = nb;
+}
+
+/* ---------- 원래 글자 지우기: 페이지 그리기 명령에서 해당 글자만 빼기 ---------- */
+function tokenize(s) {
+  const toks = []; let i = 0; const n = s.length;
+  const ws = c => c === ' ' || c === '\n' || c === '\r' || c === '\t' || c === '\f' || c === '\0';
+  const delim = c => '()<>[]{}/%'.includes(c);
+  while (i < n) {
+    const c = s[i];
+    if (ws(c)) { i++; continue; }
+    if (c === '%') { while (i < n && s[i] !== '\n' && s[i] !== '\r') i++; continue; }
+    const st = i;
+    if (c === '(') {
+      let depth = 1, out = ''; i++;
+      while (i < n && depth > 0) {
+        const ch = s[i];
+        if (ch === '\\') {
+          const nx = s[i + 1]; i += 2;
+          if (nx === 'n') out += '\n'; else if (nx === 'r') out += '\r'; else if (nx === 't') out += '\t';
+          else if (nx === 'b') out += '\b'; else if (nx === 'f') out += '\f';
+          else if (nx === '\r') { if (s[i] === '\n') i++; } else if (nx === '\n') { }
+          else if (nx >= '0' && nx <= '7') { let o = nx; while (o.length < 3 && s[i] >= '0' && s[i] <= '7') { o += s[i]; i++; } out += String.fromCharCode(parseInt(o, 8) & 255); }
+          else out += nx;
+          continue;
+        }
+        if (ch === '(') depth++; else if (ch === ')') { depth--; if (!depth) { i++; break; } }
+        out += ch; i++;
+      }
+      toks.push({ t: 'str', v: out, s: st, e: i }); continue;
+    }
+    if (c === '<' && s[i + 1] === '<') { toks.push({ t: '<<', s: st, e: i + 2 }); i += 2; continue; }
+    if (c === '>' && s[i + 1] === '>') { toks.push({ t: '>>', s: st, e: i + 2 }); i += 2; continue; }
+    if (c === '<') {
+      i++; let h = ''; while (i < n && s[i] !== '>') { if (!ws(s[i])) h += s[i]; i++; } i++;
+      if (h.length % 2) h += '0'; let out = ''; for (let k = 0; k < h.length; k += 2) out += String.fromCharCode(parseInt(h.substr(k, 2), 16));
+      toks.push({ t: 'str', v: out, s: st, e: i }); continue;
+    }
+    if (c === '[' || c === ']') { toks.push({ t: c, s: st, e: i + 1 }); i++; continue; }
+    if (c === '{' || c === '}' || c === ')' || c === '>') { i++; continue; }
+    if (c === '/') { i++; while (i < n && !ws(s[i]) && !delim(s[i])) i++; toks.push({ t: 'name', v: s.slice(st + 1, i), s: st, e: i }); continue; }
+    while (i < n && !ws(s[i]) && !delim(s[i])) i++;
+    const w = s.slice(st, i);
+    if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(w)) toks.push({ t: 'num', v: parseFloat(w), s: st, e: i });
+    else {
+      toks.push({ t: 'op', v: w, s: st, e: i });
+      if (w === 'ID') { const re = /\sEI(?=\s|$)/g; re.lastIndex = i; const r = re.exec(s); i = r ? r.index + 3 : n; }
+    }
+    if (i === st) i++;
+  }
+  return toks;
+}
+const mmul = (m, k) => [m[0] * k[0] + m[1] * k[2], m[0] * k[1] + m[1] * k[3], m[2] * k[0] + m[3] * k[2], m[2] * k[1] + m[3] * k[3], m[4] * k[0] + m[5] * k[2] + k[4], m[4] * k[1] + m[5] * k[3] + k[5]];
+const mpt = (m, x, y) => [x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5]];
+function fontInfo(fd, ctx) {
+  const { PDFName } = PDFLib; const N = k => PDFName.of(k);
+  const get = (d, k) => { try { return d && d.lookup(N(k)); } catch { return undefined; } };
+  const num = o => { o = o && ctx.lookup(o); return o && o.asNumber ? o.asNumber() : undefined; };
+  const sub = String(get(fd, 'Subtype') || '');
+  if (sub === '/Type0') {
+    if (String(get(fd, 'Encoding') || '') !== '/Identity-H') return null;
+    const df = get(fd, 'DescendantFonts'); const d = df && ctx.lookup(df.get(0)); if (!d) return null;
+    const dw = num(get(d, 'DW')) ?? 1000; const W = get(d, 'W'); const map = new Map();
+    if (W) {
+      const arr = W.asArray().map(x => ctx.lookup(x));
+      for (let i = 0; i < arr.length;) {
+        const c1 = num(arr[i]), nx = arr[i + 1];
+        if (nx && nx.asArray) { nx.asArray().forEach((w, k) => map.set(c1 + k, num(w))); i += 2; }
+        else { const c2 = num(nx), w = num(arr[i + 2]); for (let c = c1; c <= c2 && c - c1 < 70000; c++) map.set(c, w); i += 3; }
+      }
+    }
+    return { two: true, w: c => map.get(c) ?? dw };
+  }
+  if (sub === '/Type3') return null;
+  const fc = num(get(fd, 'FirstChar')), W = get(fd, 'Widths');
+  if (fc === undefined || !W) return null;
+  const arr = W.asArray().map(x => num(x) || 0);
+  const mw = num(get(get(fd, 'FontDescriptor'), 'MissingWidth')) || 0;
+  return { two: false, w: c => (c >= fc && c < fc + arr.length) ? arr[c - fc] : mw };
+}
+// covers: [{id, rect}] (PDF 좌표). 지운 폭을 id별로 돌려줌
+function stripText(pg, covers, doc) {
+  const { PDFName, PDFArray, PDFDict, PDFRawStream, decodePDFRawStream } = PDFLib;
+  const ctx = doc.context;
+  const cont = pg.node.Contents(); if (!cont) return null;
+  const streams = cont instanceof PDFArray ? cont.asArray().map(r => ctx.lookup(r)) : [cont];
+  let src = '';
+  for (const st of streams) {
+    let b;
+    if (st instanceof PDFRawStream) b = decodePDFRawStream(st).decode();
+    else if (st && st.getContents) b = st.getContents();
+    else return null;
+    src += dec1(b) + '\n';
+  }
+  let fontsDict = null;
+  try { const res = pg.node.Resources(); fontsDict = res && res.lookup(PDFName.of('Font'), PDFDict); } catch {}
+  const fcache = new Map();
+  const finfo = name => { if (!fcache.has(name)) { let fi = null; try { const fd = fontsDict && fontsDict.lookup(PDFName.of(name), PDFDict); fi = fd ? fontInfo(fd, ctx) : null; } catch {} fcache.set(name, fi); } return fcache.get(name); };
+  const toks = tokenize(src);
+  let gs = { ctm: [1, 0, 0, 1, 0, 0], tc: 0, tw: 0, th: 1, tl: 0, fi: null, fs: 0 }; const stack = [];
+  let tm = [1, 0, 0, 1, 0, 0], tlm = tm, lost = false;
+  const reps = [], got = new Map();
+  let ops = []; const arrStack = [];
+  const td = (x, y) => { tlm = mmul([1, 0, 0, 1, x, y], tlm); tm = tlm; lost = false; };
+  const show = (items, span, prefix) => {
+    if (lost || !gs.fi || !gs.fs) { lost = lost || !gs.fi; return; }
+    let tx = 0;
+    for (const it of items) {
+      if (it.t === 'num') { tx -= it.v / 1000 * gs.fs * gs.th; continue; }
+      if (it.t !== 'str') continue;
+      const s = it.v;
+      if (gs.fi.two) { for (let k = 0; k + 1 < s.length; k += 2) { const c = (s.charCodeAt(k) << 8) | s.charCodeAt(k + 1); tx += (gs.fi.w(c) / 1000 * gs.fs + gs.tc) * gs.th; } }
+      else for (let k = 0; k < s.length; k++) { const c = s.charCodeAt(k); tx += (gs.fi.w(c) / 1000 * gs.fs + gs.tc + (c === 32 ? gs.tw : 0)) * gs.th; }
+    }
+    const m0 = mmul(tm, gs.ctm), m1 = mmul(mmul([1, 0, 0, 1, tx, 0], tm), gs.ctm);
+    const [x0, y0] = mpt(m0, 0, 0), [x1, y1] = mpt(m1, 0, 0);
+    tm = mmul([1, 0, 0, 1, tx, 0], tm);
+    if (Math.abs(y1 - y0) > 0.5 || x1 <= x0) return;
+    for (const c of covers) {
+      const [cx0, cy0, cx1, cy1] = c.rect;
+      if (y0 < cy0 || y0 > cy1) continue;
+      const ov = Math.min(x1, cx1) - Math.max(x0, cx0);
+      if (ov < (x1 - x0) * 0.5) continue;
+      const k = gs.fs * gs.th; if (!k) return;
+      reps.push([span[0], span[1], `${prefix}[${(-tx / k * 1000).toFixed(3)}] TJ`]);
+      got.set(c.id, (got.get(c.id) || 0) + ov); return;
+    }
+  };
+  for (const t of toks) {
+    if (t.t === '[') { arrStack.push(ops); ops = []; ops.s = t.s; continue; }
+    if (t.t === ']') { const a = { t: 'arr', v: ops, s: ops.s, e: t.e }; ops = arrStack.pop() || []; ops.push(a); continue; }
+    if (t.t !== 'op') { ops.push(t); continue; }
+    if (arrStack.length) { ops.push(t); continue; }
+    const a = ops; ops = [];
+    const n = i => a[a.length - i] && a[a.length - i].v;
+    const span = [a.length ? a[0].s : t.s, t.e];
+    switch (t.v) {
+      case 'q': stack.push({ ...gs }); break;
+      case 'Q': if (stack.length) gs = stack.pop(); break;
+      case 'cm': if (a.length >= 6) gs.ctm = mmul(a.slice(-6).map(x => x.v), gs.ctm); break;
+      case 'BT': tm = tlm = [1, 0, 0, 1, 0, 0]; lost = false; break;
+      case 'Tf': gs.fi = finfo(n(2)); gs.fs = n(1) || 0; break;
+      case 'Tc': gs.tc = n(1) || 0; break;
+      case 'Tw': gs.tw = n(1) || 0; break;
+      case 'Tz': gs.th = (n(1) ?? 100) / 100; break;
+      case 'TL': gs.tl = n(1) || 0; break;
+      case 'Td': td(n(2) || 0, n(1) || 0); break;
+      case 'TD': gs.tl = -(n(1) || 0); td(n(2) || 0, n(1) || 0); break;
+      case 'Tm': if (a.length >= 6) { tm = tlm = a.slice(-6).map(x => x.v); lost = false; } break;
+      case 'T*': td(0, -gs.tl); break;
+      case 'Tj': if (a.length) show([a[a.length - 1]], span, ''); break;
+      case 'TJ': { const ar = a[a.length - 1]; if (ar && ar.t === 'arr') show(ar.v, span, ''); break; }
+      case "'": td(0, -gs.tl); if (a.length) show([a[a.length - 1]], span, 'T* '); break;
+      case '"': gs.tw = n(3) || 0; gs.tc = n(2) || 0; td(0, -gs.tl); if (a.length) show([a[a.length - 1]], span, `${n(3)} Tw ${n(2)} Tc T* `); break;
+    }
+  }
+  if (!reps.length) return got;
+  reps.sort((x, y) => y[0] - x[0]);
+  let out = src;
+  for (const [s, e, r] of reps) out = out.slice(0, s) + r + out.slice(e);
+  const ref = ctx.register(ctx.flateStream(enc1(out)));
+  pg.node.set(PDFName.of('Contents'), ref);
+  return got;
+}
+
 /* ---------- PDF 만들기 (저장·나누기·인쇄 공용) ---------- */
 async function fontBytes(key = 'sans') {
-  if (!S.fontBytes[key]) S.fontBytes[key] = new Uint8Array(await (await fetch(FONTS[key].file)).arrayBuffer());
+  if (!S.fontBytes[key]) S.fontBytes[key] = await FONTS[key].load();
   return S.fontBytes[key];
 }
 let hbMod = null;
@@ -608,7 +846,7 @@ async function subsetFont(text, key = 'sans') {
   const E = (await WebAssembly.instantiate(hbMod, {})).exports;
   const fb = await fontBytes(key);
   const ptr = E.malloc(fb.length); new Uint8Array(E.memory.buffer).set(fb, ptr);
-  const blob = E.hb_blob_create(ptr, fb.length, 2, 0, 0); const face = E.hb_face_create(blob, 0); E.hb_blob_destroy(blob);
+  const blob = E.hb_blob_create(ptr, fb.length, 2, 0, 0); const face = E.hb_face_create(blob, FONTS[key].index || 0); E.hb_blob_destroy(blob);
   const input = E.hb_subset_input_create_or_fail();
   const us = E.hb_subset_input_unicode_set(input);
   for (const ch of new Set(text + ' ')) E.hb_set_add(us, ch.codePointAt(0));
@@ -637,7 +875,7 @@ async function buildPdf(list) {
   }
   const fonts = {};
   for (const key of Object.keys(FONTS)) {
-    const t = list.flatMap(p => p.annots.filter(a => a.type === 'text' && a.text && (a.font || 'sans') === key).map(a => a.text)).join('');
+    const t = list.flatMap(p => p.annots.filter(a => a.type === 'text' && a.text && fontOf(a) === key).map(a => a.text)).join('');
     if (!t) continue;
     out.registerFontkit(window.fontkit);
     fonts[key] = await out.embedFont(await subsetFont(t.replace(/\n/g, ''), key), { subset: false });
@@ -645,17 +883,22 @@ async function buildPdf(list) {
   list.forEach((p, i) => {
     const pg = copied[i]; out.addPage(pg); pg.setRotation(degrees(absRot(p)));
     if (!p.annots.length) return;
+    const edits = p.annots.filter(a => a.type === 'text' && a.kind === 'pdf' && a.cover && a.text !== a.orig);
+    let removed = new Map();
+    if (edits.length) { try { removed = stripText(pg, edits.map(a => ({ id: a.id, rect: normRect(a.cover) })), out) || new Map(); } catch (e) { console.warn('원래 글자 지우기 실패, 덮기로 처리', e); } }
     pg.translateContent(0, 0); // 원래 내용을 q/Q로 감싸서 좌표가 틀어지지 않게
     for (const a of p.annots) {
       if (a.type === 'box' || a.type === 'hl') {
         const [x0, y0, x1, y1] = a.rect;
         pg.drawRectangle({ x: x0, y: y0, width: x1 - x0, height: y1 - y0, color: a.type === 'box' ? rgb(1, 1, 1) : rgb(1, 0.9, 0), opacity: a.type === 'hl' ? 0.4 : 1, blendMode: a.type === 'hl' ? 'Multiply' : undefined });
       } else if (a.type === 'text') {
-        const font = fonts[a.font || 'sans'], fb = FONTS[a.font || 'sans'].base;
+        const font = fonts[fontOf(a)], fb = FONTS[fontOf(a)].base;
         const v1 = vpOf(p, 1, a.rot);
         const [vx, vy] = v1.convertToViewportPoint(a.ax, a.ay);
         const lines = (a.text || '').split('\n');
-        if (a.white) {
+        const cv = a.cover ? normRect(a.cover) : null;
+        const realEdit = cv && (removed.get(a.id) || 0) >= (cv[2] - cv[0]) * 0.85;
+        if (a.white && !realEdit) {
           const rects = [];
           if (a.cover) rects.push(normRect(a.cover));
           if (a.text && font) {
