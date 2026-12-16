@@ -1,4 +1,4 @@
-const V = 'pdft-v5';
+const V = 'pdft-v6';
 // 앱을 고치면 위 v1 숫자를 올려주세요
 const CORE = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs', 'lib/pdf-lib.min.js', 'lib/fontkit.umd.min.js'];
@@ -9,7 +9,7 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
   const isApp = /\/(index\.html|app\.js|app\.css|manifest\.webmanifest)?$/.test(u.pathname) || u.pathname.endsWith('/');
   if (isApp) { // 앱 파일: 네트워크 먼저(업데이트 반영), 안 되면 캐시
-    e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request, { ignoreSearch: true })));
   } else { // 라이브러리·폰트·OCR 데이터: 캐시 먼저
     e.respondWith(caches.match(e.request).then(m => m || fetch(e.request).then(r => { if (r.ok) { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); } return r; })));
   }

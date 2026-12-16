@@ -1208,9 +1208,11 @@ addEventListener('drop', async e => {
   if (!e.dataTransfer.types.includes('Files')) return;
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover');
   // 끌어다 놓은 목록은 이 순간에만 읽을 수 있어서, 기다리기(await) 전에 먼저 다 꺼내 둠
-  const files = [...e.dataTransfer.files].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  let all = [...e.dataTransfer.files];
+  if (!all.length) all = [...e.dataTransfer.items].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+  const files = all.filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
   const hp = [...e.dataTransfer.items].filter(i => i.kind === 'file').map(i => i.getAsFileSystemHandle ? i.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null));
-  if (!files.length) { toast('PDF 파일만 열 수 있어요'); return; }
+  if (!files.length) { toast(all.length ? 'PDF 파일만 열 수 있어요' : '파일을 읽지 못했어요. 열기 버튼을 써 주세요'); console.warn('drop', e.dataTransfer.types, all.map(f => f.name)); return; }
   const hs = await Promise.all(hp);
   const handles = files.map(f => hs.find(h => h && h.kind === 'file' && h.name === f.name) || null);
   if (!S.pages.length) { await openFile(files[0], handles[0]); if (files.length > 1) appendFiles(files.slice(1)); return; }
@@ -1231,4 +1233,5 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
+const APP_VER = 'v6'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { S, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
