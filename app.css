@@ -120,3 +120,19 @@ dialog::backdrop{background:#0006}
   #printArea{display:block}
   #printArea img{display:block;width:100%;page-break-after:always;break-after:page}
 }
+
+#merge{width:min(720px,94vw);max-height:90vh;padding:0;flex-direction:column}
+#merge[open]{display:flex}
+.mg-head{display:flex;align-items:baseline;gap:12px;padding:16px 20px 6px}.mg-head h2{margin:0;font-size:18px}#mgCount{color:var(--mut);font-size:13px}
+.mg-tools{display:flex;gap:6px;padding:6px 20px}.mg-tools button{font-size:13px;padding:4px 10px}
+.mg-help{margin:0;padding:2px 20px 8px;font-size:12px;color:var(--mut)}
+#mgList{flex:1;overflow:auto;padding:0 20px;min-height:120px}
+.mg-row{display:flex;align-items:center;gap:10px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:grab}
+.mg-row.over{border-color:var(--acc);box-shadow:0 0 0 2px #2563eb33}.mg-row.dragging{opacity:.4}.mg-row.bad{opacity:.5}
+.mg-n{width:22px;text-align:center;font-weight:600;color:var(--acc)}
+.mg-th{width:44px;height:56px;display:flex;align-items:center;justify-content:center;flex:none}.mg-th canvas{max-width:44px;max-height:56px;box-shadow:0 1px 2px #0003}
+.mg-info{flex:1}.mg-name{font-size:14px;word-break:break-all}.mg-sub{font-size:12px;color:var(--mut)}
+.mg-mark{margin-left:8px;padding:1px 7px;border-radius:8px;background:#e6efff;color:#1d4fc4;font-size:11px}
+.mg-row button{padding:3px 8px;font-size:13px}
+.mg-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 20px;border-top:1px solid var(--line)}
+.mg-foot input{padding:5px 8px;border:1px solid var(--line);border-radius:5px}

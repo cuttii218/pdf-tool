@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#1f2a44">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=12">
+<link rel="stylesheet" href="app.css?v=13">
 </head>
 <body>
 <header id="top">
@@ -96,9 +96,24 @@
   </div>
 </dialog>
 
+<dialog id="merge">
+  <div class="mg-head"><h2>PDF 합치기</h2><span id="mgCount"></span></div>
+  <div class="mg-tools">
+    <button id="mgSortName">이름순</button><button id="mgSortDate">수정한 날짜순</button><button id="mgRev">순서 뒤집기</button>
+    <span class="grow"></span><button id="mgAddBtn">+ 파일 추가</button>
+  </div>
+  <p class="mg-help">끌어서 순서를 바꿀 수 있어요. 위에서부터 차례로 합쳐져요.</p>
+  <div id="mgList"></div>
+  <div class="mg-foot">
+    <label>합친 파일 이름 <input id="mgName" size="34" spellcheck="false"></label>
+    <span class="grow"></span>
+    <button id="mgCancel">취소</button><button id="mgOnlyNew" hidden>새 파일만 열기</button><button id="mgGo" class="primary">합치기</button>
+  </div>
+  <input id="mgFile" type="file" accept="application/pdf,.pdf" multiple hidden>
+</dialog>
 <div id="printArea"></div>
 <script src="lib/pdf-lib.min.js"></script>
 <script src="lib/fontkit.umd.min.js"></script>
-<script type="module" src="app.js?v=12"></script>
+<script type="module" src="app.js?v=13"></script>
 </body>
 </html>

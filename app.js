@@ -80,19 +80,24 @@ function pagesFrom(src) {
   return S.sources[src].proxies.map((pr, idx) => ({ id: uid++, src, idx, rot: 0, base: pr.rotate || 0, annots: [] }));
 }
 async function openFile(file, handle) {
+  return openDocs([{ bytes: null, file }], file.name.replace(/\.pdf$/i, ''), handle, false);
+}
+async function openDocs(list, name, handle, dirty) {
   if (S.dirty && S.pages.length) {
     const r = await ask('저장하지 않은 변경이 있어요. 그래도 새 파일을 열까요?', [['취소', null], ['열기', true]]);
     if (!r) return;
   }
   status('여는 중…');
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const datas = [];
+    for (const d of list) datas.push({ bytes: d.bytes || new Uint8Array(await d.file.arrayBuffer()), name: d.name || d.file.name });
     for (const s of S.sources) s.pdf.destroy();
     S.sources = []; S.lines.clear(); for (const v of S.preview.values()) v.doc.destroy(); S.preview.clear();
-    const src = await loadSource(bytes, file.name);
-    S.pages = pagesFrom(src);
-    S.name = file.name.replace(/\.pdf$/i, ''); S.handle = handle || null;
-    S.undo = []; S.redo = []; S.sel.clear(); S.selAnnot = null; S.dirty = false;
+    const pages = [];
+    for (const d of datas) pages.push(...pagesFrom(await loadSource(d.bytes, d.name)));
+    S.pages = pages;
+    S.name = name; S.handle = handle || null;
+    S.undo = []; S.redo = []; S.sel.clear(); S.selAnnot = null; S.dirty = !!dirty;
     els.forEach(e => e.pg.remove()); els.clear(); thumbs.forEach(t => t.el.remove()); thumbs.clear();
     $('empty').classList.add('hide'); setTitle(); fitWidth(); $('view').scrollTop = 0;
     status('');
@@ -1363,7 +1368,7 @@ $('bZi').onclick = () => rezoom(S.zoom * 1.2); $('bZo').onclick = () => rezoom(S
 $('view').addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); rezoom(S.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); } }, { passive: false });
 
 addEventListener('keydown', e => {
-  if (e.target.closest('input, [contenteditable], dialog')) return;
+  if (e.target.closest('input, [contenteditable], dialog') || $('merge').open) return;
   const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
   if (c && k === 'o') { e.preventDefault(); pickOpen(); }
   else if (c && k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); }
@@ -1403,35 +1408,105 @@ addEventListener('drop', async e => {
 });
 
 /* ---------- 기본 앱으로 열렸을 때 ---------- */
+/* ---------- 합치기 설정 화면 ---------- */
+const MG = { items: [], late: null };
+const byName = (x, y) => x.localeCompare(y, 'ko', { numeric: true });
+async function mgAdd(files, mark) {
+  for (const f of files) {
+    if (MG.items.some(x => x.name === f.name && x.size === f.size && x.mtime === f.lastModified)) continue;
+    const it = { name: f.name, size: f.size, mtime: f.lastModified, mark, bytes: new Uint8Array(await f.arrayBuffer()), pages: '…', thumb: null };
+    MG.items.push(it);
+    pdfjsLib.getDocument({ data: it.bytes.slice(), ...PDFOPT }).promise.then(async doc => {
+      it.pages = doc.numPages; const pg = await doc.getPage(1); const v1 = pg.getViewport({ scale: 1 });
+      const vp = pg.getViewport({ scale: 96 / Math.max(v1.width, v1.height) });
+      const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+      await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; it.thumb = cv; doc.destroy(); mgRender();
+    }).catch(() => { it.pages = '열 수 없음'; it.bad = true; mgRender(); });
+  }
+  mgRender();
+}
+function mgOpen(files, opts = {}) {
+  const d = $('merge'); MG.late = opts.late || null;
+  if (!d.open) { MG.items = []; $('mgName').value = ''; d.showModal(); }
+  $('mgOnlyNew').hidden = !MG.late;
+  return mgAdd(files, opts.mark);
+}
+let mgDrag = null;
+function mgRender() {
+  const box = $('mgList'); box.innerHTML = '';
+  const total = MG.items.reduce((n, x) => n + (typeof x.pages === 'number' ? x.pages : 0), 0);
+  $('mgCount').textContent = `${MG.items.length}개 파일 · ${total}페이지`;
+  if (!$('mgName').dataset.touched && MG.items[0]) $('mgName').value = MG.items[0].name.replace(/\.pdf$/i, '') + '_합침';
+  MG.items.forEach((it, i) => {
+    const r = document.createElement('div'); r.className = 'mg-row' + (it.bad ? ' bad' : ''); r.draggable = true;
+    const n = document.createElement('span'); n.className = 'mg-n'; n.textContent = i + 1;
+    const th = document.createElement('div'); th.className = 'mg-th'; if (it.thumb) th.appendChild(it.thumb);
+    const info = document.createElement('div'); info.className = 'mg-info';
+    const nm = document.createElement('div'); nm.className = 'mg-name'; nm.textContent = it.name;
+    const sub = document.createElement('div'); sub.className = 'mg-sub';
+    sub.textContent = `${it.pages}${typeof it.pages === 'number' ? '페이지' : ''} · ${new Date(it.mtime).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })}`;
+    if (it.mark) { const m = document.createElement('span'); m.className = 'mg-mark'; m.textContent = it.mark; sub.appendChild(m); }
+    info.append(nm, sub);
+    const up = document.createElement('button'); up.textContent = '↑'; up.title = '위로'; up.disabled = i === 0;
+    up.onclick = () => { [MG.items[i - 1], MG.items[i]] = [MG.items[i], MG.items[i - 1]]; mgRender(); };
+    const dn = document.createElement('button'); dn.textContent = '↓'; dn.title = '아래로'; dn.disabled = i === MG.items.length - 1;
+    dn.onclick = () => { [MG.items[i + 1], MG.items[i]] = [MG.items[i], MG.items[i + 1]]; mgRender(); };
+    const x = document.createElement('button'); x.textContent = '×'; x.title = '목록에서 빼기';
+    x.onclick = () => { MG.items.splice(i, 1); mgRender(); };
+    r.append(n, th, info, up, dn, x);
+    r.addEventListener('dragstart', e => { mgDrag = i; e.dataTransfer.effectAllowed = 'move'; r.classList.add('dragging'); });
+    r.addEventListener('dragend', () => r.classList.remove('dragging'));
+    r.addEventListener('dragover', e => { if (mgDrag == null) return; e.preventDefault(); r.classList.add('over'); });
+    r.addEventListener('dragleave', () => r.classList.remove('over'));
+    r.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); if (mgDrag == null) return; const [m] = MG.items.splice(mgDrag, 1); MG.items.splice(i, 0, m); mgDrag = null; mgRender(); });
+    box.appendChild(r);
+  });
+  const ok = MG.items.filter(x => !x.bad).length;
+  $('mgGo').disabled = ok < 1; $('mgGo').textContent = ok > 1 ? `${ok}개 합치기` : '열기';
+}
+$('mgName').addEventListener('input', () => { $('mgName').dataset.touched = '1'; });
+$('mgSortName').onclick = () => { MG.items.sort((a, b) => byName(a.name, b.name)); mgRender(); };
+$('mgSortDate').onclick = () => { MG.items.sort((a, b) => a.mtime - b.mtime); mgRender(); };
+$('mgRev').onclick = () => { MG.items.reverse(); mgRender(); };
+$('mgAddBtn').onclick = () => $('mgFile').click();
+$('mgFile').onchange = e => { mgAdd([...e.target.files]); e.target.value = ''; };
+$('mgCancel').onclick = () => { $('merge').close(); };
+$('merge').addEventListener('close', () => { $('mgName').dataset.touched = ''; });
+$('mgOnlyNew').onclick = async () => {
+  const fresh = MG.items.filter(x => x.mark && !x.bad); $('merge').close();
+  if (fresh.length) await openDocs(fresh.map(x => ({ bytes: x.bytes, name: x.name })), fresh[0].name.replace(/\.pdf$/i, '') + (fresh.length > 1 ? '_합침' : ''), null, fresh.length > 1);
+};
+$('mgGo').onclick = async () => {
+  const list = MG.items.filter(x => !x.bad); if (!list.length) return;
+  const name = ($('mgName').value.trim() || list[0].name.replace(/\.pdf$/i, '')).replace(/\.pdf$/i, '');
+  $('merge').close();
+  await openDocs(list.map(x => ({ bytes: x.bytes, name: x.name })), list.length > 1 ? name : list[0].name.replace(/\.pdf$/i, ''), null, list.length > 1);
+  if (list.length > 1) toast(`${list.length}개 파일을 합쳤어요. 저장하면 새 파일로 만들어져요`, 4000);
+};
+
 if ('launchQueue' in window) {
   // 탐색기에서 여러 개를 선택해 열면 파일마다 앱 실행이 따로(1~2초 간격) 들어옴
-  // → 모았다가 이름순으로 합침. 조금 늦게 온 파일도 아직 안 고쳤으면 뒤에 붙이고 다시 정렬
-  let burst = [], timer = null, last = null; // last: { t, undoLen }
-  const byName = (x, y) => x.localeCompare(y, 'ko', { numeric: true });
+  // 1개면 바로 열고, 여러 개면 합치기 설정 화면. 방금 연 파일 뒤에 늦게 온 파일은 설정 화면에서 고르게 함
+  let burst = [], timer = null, last = null; // last: { t, undoLen, file }
   const flush = async () => {
     const hs = burst; burst = []; timer = null;
-    const files = (await Promise.all(hs.map(async h => ({ h, f: await h.getFile() })))).sort((x, y) => byName(x.f.name, y.f.name));
-    const late = last && Date.now() - last.t < 10000 && S.pages.length && S.undo.length === last.undoLen;
-    if (late) {
-      await appendFiles(files.map(x => x.f));
-      S.pages.sort((p, q) => byName(S.sources[p.src].name, S.sources[q.src].name) || p.idx - q.idx);
-      const names = [...new Set(S.pages.map(p => S.sources[p.src].name))];
-      S.name = names[0].replace(/\.pdf$/i, '') + '_합침'; S.handle = null; setTitle(); refresh();
-      toast(`${names.length}개 파일을 합쳤어요`);
-    } else {
-      await openFile(files[0].f, files.length === 1 ? files[0].h : null);
-      if (files.length > 1) { await appendFiles(files.slice(1).map(x => x.f)); S.name = files[0].f.name.replace(/\.pdf$/i, '') + '_합침'; S.handle = null; setTitle(); toast(`${files.length}개 파일을 합쳤어요`); }
-    }
-    last = { t: Date.now(), undoLen: S.undo.length };
+    const files = (await Promise.all(hs.map(h => h.getFile()))).sort((x, y) => byName(x.name, y.name));
+    if ($('merge').open) { await mgAdd(files, '추가됨'); return; }
+    const late = last && Date.now() - last.t < 15000 && S.pages.length && S.undo.length === last.undoLen && !S.dirty;
+    if (late) { await mgOpen([last.file], { late: true }); await mgAdd(files, '새로 들어옴'); last = null; return; }
+    if (files.length === 1) {
+      await openFile(files[0], hs.find(h => h.name === files[0].name) || null);
+      last = { t: Date.now(), undoLen: S.undo.length, file: files[0] };
+    } else { await mgOpen(files); last = null; }
   };
   launchQueue.setConsumer(params => {
     if (!params.files || !params.files.length) return;
     burst.push(...params.files);
-    clearTimeout(timer); timer = setTimeout(flush, 2500);
+    clearTimeout(timer); timer = setTimeout(flush, $('merge').open ? 300 : 1500);
   });
 }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v12'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
-window.__pdft = { S, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
+const APP_VER = 'v13'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+window.__pdft = { mgOpen, S, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
