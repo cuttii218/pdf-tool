@@ -333,7 +333,7 @@ function drawOverlay(p) {
     if (a.type === 'box' || a.type === 'hl') {
       const r = normRect(vp.convertToViewportRectangle(a.rect));
       const d = div('an ' + a.type + gh, r[0], r[1], r[2] - r[0], r[3] - r[1]); d.dataset.aid = a.id;
-      if (S.selAnnot === a.id) { d.classList.add('sel'); const h = document.createElement('div'); h.className = 'hd'; d.appendChild(h); }
+      if (S.selAnnot === a.id) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
       ov.appendChild(d);
     } else if (a.type === 'text') {
       if (a.cover && !fresh) { const r = normRect(vp.convertToViewportRectangle(a.cover)); ov.appendChild(div('an cover', r[0], r[1], r[2] - r[0], r[3] - r[1])); }
@@ -343,7 +343,7 @@ function drawOverlay(p) {
       Object.assign(d.style, { left: x + 'px', top: y + 'px', fontSize: a.size * sc + 'px', color: a.color });
       const delta = (rotNow - a.rot + 360) % 360; if (delta) d.style.transform = `rotate(${delta}deg)`;
       d.textContent = a.text;
-      if (S.selAnnot === a.id) d.classList.add('sel');
+      if (S.selAnnot === a.id) { d.classList.add('sel'); addX(d); }
       ov.appendChild(d);
     }
   }
@@ -354,6 +354,7 @@ function div(cls, l, t, w, h) {
   Object.assign(d.style, { left: l + 'px', top: t + 'px', width: w + 'px', height: h + 'px' });
   return d;
 }
+function addX(d) { const x = document.createElement('div'); x.className = 'xb'; x.title = '지우기 (Delete)'; x.textContent = '×'; d.appendChild(x); }
 function selectAnnot(aid) {
   const prev = S.selAnnot; S.selAnnot = aid;
   if (aid != null) { const [, a] = findAnnot(aid); syncOpts(a); if (a && a.type === 'text') $('textOpts').classList.add('act'); }
@@ -370,13 +371,15 @@ function bindOverlay(ov, pid) {
     const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
     const sc = scale(), vp = vpOf(p, sc);
     const hit = ev.target.closest('.an[data-aid]');
-    if (hit && (S.tool === 'select' || ev.target.classList.contains('hd'))) {
-      const aid = +hit.dataset.aid; selectAnnot(aid);
-      startDrag(ev, p, aid, ev.target.classList.contains('hd'));
-      ev.preventDefault(); return;
+    if (ev.target.classList.contains('xb')) { ev.preventDefault(); ev.stopPropagation(); deleteAnnot(); return; }
+    if (hit) { // 이미 있는 상자: 어떤 도구든 끌면 이동, 모서리는 크기 조절, 글자는 클릭하면 편집
+      const aid = +hit.dataset.aid, isTx = hit.classList.contains('tx');
+      selectAnnot(aid); ev.preventDefault();
+      startDrag(ev, p, aid, ev.target.dataset.c || null, moved => {
+        if (!moved && isTx && (S.tool === 'edit' || S.tool === 'text')) editText(aid);
+      });
+      return;
     }
-    if (hit && (S.tool === 'edit' || S.tool === 'text') && hit.classList.contains('tx')) { ev.preventDefault(); editText(+hit.dataset.aid); return; }
-    if (hit && S.tool !== 'select') { selectAnnot(+hit.dataset.aid); return; }
     if (ev.target.classList.contains('hint')) return;
     if (S.tool === 'text') {
       ev.preventDefault();
@@ -408,7 +411,7 @@ function bindOverlay(ov, pid) {
     const hit = ev.target.closest('.an.tx[data-aid]'); if (hit) { ev.preventDefault(); editText(+hit.dataset.aid); }
   });
 }
-function startDrag(ev, p, aid, resize) {
+function startDrag(ev, p, aid, corner, done) {
   const sc = scale(), vp = vpOf(p, sc);
   const a = p.annots.find(x => x.id === aid); if (!a) return;
   const sx = ev.clientX, sy = ev.clientY; const orig = clone(a);
@@ -420,17 +423,20 @@ function startDrag(ev, p, aid, resize) {
     if (!pushed) { S.undo.push(snapshot()); S.redo = []; pushed = true; }
     const shift = (px, py) => { const [vx, vy] = vp.convertToViewportPoint(px, py); return vp.convertToPdfPoint(vx + dx, vy + dy); };
     if (a.type === 'text') {
-      [a.ax, a.ay] = shift(orig.ax, orig.ay);
-      if (orig.cover) { const c = orig.cover; a.cover = normRect([...shift(c[0], c[1]), ...shift(c[2], c[3])]); }
-    } else if (resize) {
-      const vr = normRect(vp.convertToViewportRectangle(orig.rect));
-      a.rect = normRect([...vp.convertToPdfPoint(vr[0], vr[1]), ...vp.convertToPdfPoint(Math.max(vr[0] + 4, vr[2] + dx), Math.max(vr[1] + 4, vr[3] + dy))]);
+      [a.ax, a.ay] = shift(orig.ax, orig.ay); // 지울 자리(cover)는 그대로 두고 새 글자만 이동
+    } else if (corner) {
+      const v = normRect(vp.convertToViewportRectangle(orig.rect));
+      let [l, t, r, b] = v;
+      if (corner.includes('l')) l = Math.min(r - 4, l + dx); else r = Math.max(l + 4, r + dx);
+      if (corner.includes('t')) t = Math.min(b - 4, t + dy); else b = Math.max(t + 4, b + dy);
+      a.rect = normRect([...vp.convertToPdfPoint(l, t), ...vp.convertToPdfPoint(r, b)]);
     } else { const r = orig.rect; a.rect = normRect([...shift(r[0], r[1]), ...shift(r[2], r[3])]); }
     drawOverlay(p);
   };
   const up = () => {
     removeEventListener('pointermove', move); removeEventListener('pointerup', up);
     if (moved) { S.dirty = true; setTitle(); updateButtons(); }
+    if (done) done(moved);
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up);
 }
@@ -438,7 +444,7 @@ function editText(aid, isNew, fromLine) {
   const [p, a] = findAnnot(aid); if (!a) return;
   S.selAnnot = aid; drawOverlay(p);
   const d = els.get(p.id).ov.querySelector(`.an.tx[data-aid="${aid}"]`); if (!d) return;
-  d.classList.remove('sel', 'ghost');
+  d.classList.remove('sel', 'ghost'); d.querySelectorAll('.xb').forEach(x => x.remove());
   if (a.cover) { const vp0 = vpOf(p, scale()); const r = normRect(vp0.convertToViewportRectangle(a.cover)); d.before(div('an cover', r[0], r[1], r[2] - r[0], r[3] - r[1])); }
   try { d.contentEditable = 'plaintext-only'; } catch { d.contentEditable = 'true'; }
   if (d.contentEditable !== 'plaintext-only') d.contentEditable = 'true';
@@ -1408,5 +1414,5 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v8'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v9'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { S, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
