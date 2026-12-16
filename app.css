@@ -42,6 +42,9 @@ input{font:inherit}
 .an.tx{font-family:NotoKR,sans-serif;line-height:1.2;white-space:pre;padding:0;margin:0;min-width:2px;min-height:1em}
 .an.tx.wh{background:#fff}
 .an.tx.serif{font-family:NotoSerifKR,serif}
+.an.ghost{background:transparent!important;color:transparent!important;mix-blend-mode:normal;opacity:1}
+.an.ghost:hover{outline:1px dashed #2563eb88}
+.an.ghost.sel{outline:1.5px solid var(--acc)}
 #fFont{padding:3px 4px;border-radius:5px;border:1px solid #3c4a6e;font:inherit}
 .an.tx[contenteditable]{outline:1.5px dashed var(--acc);cursor:text;background:#fff8}
 .an.tx.wh[contenteditable]{background:#fff}
