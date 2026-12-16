@@ -1404,23 +1404,34 @@ addEventListener('drop', async e => {
 
 /* ---------- 기본 앱으로 열렸을 때 ---------- */
 if ('launchQueue' in window) {
-  // 탐색기에서 여러 개를 선택해 열면 파일마다 따로 들어옴 → 잠깐 모았다가 이름순으로 합쳐서 엶
-  let burst = [], timer = null;
+  // 탐색기에서 여러 개를 선택해 열면 파일마다 앱 실행이 따로(1~2초 간격) 들어옴
+  // → 모았다가 이름순으로 합침. 조금 늦게 온 파일도 아직 안 고쳤으면 뒤에 붙이고 다시 정렬
+  let burst = [], timer = null, last = null; // last: { t, undoLen }
+  const byName = (x, y) => x.localeCompare(y, 'ko', { numeric: true });
   const flush = async () => {
     const hs = burst; burst = []; timer = null;
-    const files = await Promise.all(hs.map(async h => ({ h, f: await h.getFile() })));
-    files.sort((x, y) => x.f.name.localeCompare(y.f.name, 'ko', { numeric: true }));
-    await openFile(files[0].f, files.length === 1 ? files[0].h : null);
-    if (files.length > 1) { await appendFiles(files.slice(1).map(x => x.f)); S.name = files[0].f.name.replace(/\.pdf$/i, '') + '_합침'; S.handle = null; setTitle(); toast(`${files.length}개 파일을 합쳤어요`); }
+    const files = (await Promise.all(hs.map(async h => ({ h, f: await h.getFile() })))).sort((x, y) => byName(x.f.name, y.f.name));
+    const late = last && Date.now() - last.t < 10000 && S.pages.length && S.undo.length === last.undoLen;
+    if (late) {
+      await appendFiles(files.map(x => x.f));
+      S.pages.sort((p, q) => byName(S.sources[p.src].name, S.sources[q.src].name) || p.idx - q.idx);
+      const names = [...new Set(S.pages.map(p => S.sources[p.src].name))];
+      S.name = names[0].replace(/\.pdf$/i, '') + '_합침'; S.handle = null; setTitle(); refresh();
+      toast(`${names.length}개 파일을 합쳤어요`);
+    } else {
+      await openFile(files[0].f, files.length === 1 ? files[0].h : null);
+      if (files.length > 1) { await appendFiles(files.slice(1).map(x => x.f)); S.name = files[0].f.name.replace(/\.pdf$/i, '') + '_합침'; S.handle = null; setTitle(); toast(`${files.length}개 파일을 합쳤어요`); }
+    }
+    last = { t: Date.now(), undoLen: S.undo.length };
   };
   launchQueue.setConsumer(params => {
     if (!params.files || !params.files.length) return;
     burst.push(...params.files);
-    clearTimeout(timer); timer = setTimeout(flush, 1200);
+    clearTimeout(timer); timer = setTimeout(flush, 2500);
   });
 }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v11'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v12'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { S, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
