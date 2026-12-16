@@ -45,12 +45,13 @@ input{font:inherit}
 .an.ghost{background:transparent!important;color:transparent!important;mix-blend-mode:normal;opacity:1}
 .an.ghost:hover{outline:1px dashed #2563eb88}
 .an.ghost.sel{outline:1.5px solid var(--acc)}
-#fFont{padding:3px 4px;border-radius:5px;border:1px solid #3c4a6e;font:inherit}
+#fUnit,#fFont{padding:3px 4px;border-radius:5px;border:1px solid #3c4a6e;font:inherit}
 .an.tx[contenteditable]{outline:1.5px dashed var(--acc);cursor:text;background:#fff8}
 .an.tx.wh[contenteditable]{background:#fff}
 .tool-select .an{cursor:move}
 .hd{position:absolute;width:10px;height:10px;right:-6px;bottom:-6px;background:var(--acc);border-radius:2px;cursor:nwse-resize}
 .hint{position:absolute;border:1px dashed #2563eb99;background:#2563eb0d;cursor:pointer;border-radius:2px}
+.hint.word{border-color:#c2410c99;background:#c2410c0d}
 .hint:hover{background:#2563eb2a;border-color:var(--acc)}
 .pgbusy{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:#1f2a44e6;color:#fff;padding:5px 12px;border-radius:14px;font-size:13px;pointer-events:none;z-index:3}
 #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}

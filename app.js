@@ -14,7 +14,7 @@ const $ = id => document.getElementById(id);
 const S = {
   sources: [], pages: [], name: '', handle: null, zoom: 1, tool: 'select',
   sel: new Set(), cur: null, dirty: false, undo: [], redo: [],
-  selAnnot: null, lines: new Map(), fontBytes: {}, preview: new Map(),
+  selAnnot: null, splitLines: new Set(), joinLines: new Set(), lines: new Map(), fontBytes: {}, preview: new Map(),
 };
 let uid = 1;
 const els = new Map();   // page id -> {pg, cv, ov, key, task}
@@ -499,16 +499,36 @@ async function textLines(p) {
   items.sort((u, v) => (v.y - u.y) || (u.x - v.x));
   const lines = [];
   for (const it of items) {
-    const L = lines.find(l => Math.abs(l.y - it.y) < it.h * 0.35 && it.x >= l.x1 - it.h * 0.3 && it.x - l.x1 < it.h * 0.6);
-    if (L) { if (it.x - L.x1 > it.h * 0.18 && !/\s$/.test(L.text) && !/^\s/.test(it.s)) L.text += ' '; L.text += it.s; L.x1 = Math.max(L.x1, it.x + it.w); L.h = Math.max(L.h, it.h); }
-    else lines.push({ x0: it.x, x1: it.x + it.w, y: it.y, h: it.h, text: it.s, serif: it.serif, mono: it.mono, fname: it.fname });
+    const L = lines.find(l => Math.abs(l.y - it.y) < it.h * 0.35 && it.x >= l.x1 - it.h * 0.3 && it.x - l.x1 < it.h * 1.0);
+    if (L) { if (it.x - L.x1 > it.h * 0.18 && !/\s$/.test(L.text) && !/^\s/.test(it.s)) L.text += ' '; L.text += it.s; L.x1 = Math.max(L.x1, it.x + it.w); L.h = Math.max(L.h, it.h); L.chars.push(...charPos(it)); }
+    else lines.push({ x0: it.x, x1: it.x + it.w, y: it.y, h: it.h, text: it.s, serif: it.serif, mono: it.mono, fname: it.fname, chars: charPos(it) });
   }
   const v0 = pr.getViewport({ scale: 1, rotation: 0 });
-  return lines.map(l => {
-    const [bx, by] = v0.convertToViewportPoint(l.x0, l.y);
+  const mk = (l, x0, x1, text) => {
+    const [bx, by] = v0.convertToViewportPoint(x0, l.y);
     const [ax, ay] = v0.convertToPdfPoint(bx, by - BASE * l.h);
-    return { kind: 'pdf', mono: l.mono, pdfFont: l.fname || '', text: l.text.trim(), font: l.serif ? 'serif' : 'sans', size: +l.h.toFixed(2), rot: 0, ax, ay, cover: [l.x0 - 0.5, l.y - l.h * 0.28, l.x1 + 0.5, l.y + l.h * 0.92] };
+    return { kind: 'pdf', mono: l.mono, pdfFont: l.fname || '', text, font: l.serif ? 'serif' : 'sans', size: +l.h.toFixed(2), rot: 0, ax, ay, cover: [x0 - 0.5, l.y - l.h * 0.28, x1 + 0.5, l.y + l.h * 0.92] };
+  };
+  return lines.map(l => {
+    const line = mk(l, l.x0, l.x1, l.text.trim());
+    const words = []; let cur = null;
+    for (const c of l.chars) {
+      if (/\s/.test(c.ch)) { cur = null; continue; }
+      if (cur && c.x0 - cur.x1 > l.h * 0.18) cur = null; // 글자 사이가 벌어져 있으면 다른 단어
+      if (!cur) { cur = { x0: c.x0, x1: c.x1, t: '' }; words.push(cur); }
+      cur.t += c.ch; cur.x1 = c.x1;
+    }
+    if (words.length > 1) line.words = words.map(w => mk(l, w.x0, w.x1, w.t));
+    return line;
   });
+}
+// 한 덩어리 글자에서 글자별 위치 추정 (고정폭은 정확, 나머지는 글꼴 폭 비율로)
+const mctx = document.createElement('canvas').getContext('2d');
+function charPos(it) {
+  mctx.font = `100px ${it.mono ? '"Courier New", monospace' : it.serif ? 'serif' : 'sans-serif'}`;
+  const chs = [...it.s]; const ws = chs.map(c => it.mono ? 1 : Math.max(1, mctx.measureText(c).width));
+  const tot = ws.reduce((a, b) => a + b, 0) || 1; let x = it.x;
+  return chs.map((ch, i) => { const w = it.w * ws[i] / tot; const r = { ch, x0: x, x1: x + w }; x += w; return r; });
 }
 let ocrWorker = null;
 function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
@@ -552,7 +572,13 @@ async function ocrLines(p) {
       const sizePx = Math.max(4, (baseY - y0) / 0.8);
       const [ax, ay] = vp.convertToPdfPoint(x0, baseY - BASE * sizePx);
       const cover = normRect([...vp.convertToPdfPoint(x0 - 2, y0 - 2), ...vp.convertToPdfPoint(x1 + 2, y1 + 2)]);
-      out.push({ text: koFix(text), font: $('fFont').value, size: +(sizePx / sc).toFixed(2), rot, ax, ay, cover });
+      const line = { text: koFix(text), font: $('fFont').value, size: +(sizePx / sc).toFixed(2), rot, ax, ay, cover };
+      const ws = (l.words || []).filter(w => w.text && w.text.trim());
+      if (ws.length > 1) line.words = ws.map(w => {
+        const b = w.bbox; const [wx, wy] = vp.convertToPdfPoint(b.x0, baseY - BASE * sizePx);
+        return { text: koFix(w.text.trim()), font: line.font, size: line.size, rot, ax: wx, ay: wy, cover: normRect([...vp.convertToPdfPoint(b.x0 - 2, y0 - 2), ...vp.convertToPdfPoint(b.x1 + 2, y1 + 2)]) };
+      });
+      out.push(line);
     }
     return out;
   } finally { busy(p.id, null); }
@@ -569,7 +595,7 @@ async function getLines(p, forceOcr) {
     let ls = forceOcr ? [] : await textLines(p);
     const chars = ls.reduce((n, l) => n + l.text.length, 0);
     if (forceOcr || chars < 8) ls = await ocrLines(p);
-    ls.forEach((l, i) => l.key = k + '/' + i);
+    ls.forEach((l, i) => { l.key = k + '/' + i; (l.words || []).forEach((w, j) => { w.key = l.key + 'w' + j; w.parent = l.key; }); });
     S.lines.set(k, ls); if (!forceOcr) S.lines.set(lineKey(p), ls);
     return ls;
   })();
@@ -580,14 +606,27 @@ function drawHints(p) {
   const e = els.get(p.id); if (!e) return;
   const ls = S.lines.get(lineKey(p) + '#ocr') || S.lines.get(lineKey(p));
   if (!ls) { if (isVisible(e.pg)) loadHints(p); return; }
-  const used = new Set(p.annots.map(a => a.lineKey).filter(Boolean));
+  const usedR = p.annots.filter(a => a.type === 'text' && a.lineKey && a.cover).map(a => normRect(a.cover));
+  const hit = r => usedR.some(u => Math.min(u[2], r[2]) - Math.max(u[0], r[0]) > 1 && Math.min(u[3], r[3]) - Math.max(u[1], r[1]) > 1);
   const vp = vpOf(p, scale());
+  const wordMode = $('fUnit').value === 'word';
   for (const l of ls) {
-    if (used.has(l.key)) continue;
-    const r = normRect(vp.convertToViewportRectangle(l.cover));
-    const h = div('hint', r[0], r[1], r[2] - r[0], r[3] - r[1]); h.title = l.text;
-    h.addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); useLine(p.id, l); });
-    e.ov.appendChild(h);
+    const split = l.words && (wordMode ? !S.joinLines.has(l.key) : S.splitLines.has(l.key));
+    for (const w of split ? l.words : [l]) {
+      if (hit(normRect(w.cover))) continue;
+      const r = normRect(vp.convertToViewportRectangle(w.cover));
+      const h = div('hint' + (split ? ' word' : ''), r[0], r[1], r[2] - r[0], r[3] - r[1]);
+      h.title = w.text + (l.words ? (split ? '\n(오른쪽 클릭: 줄로 합치기)' : '\n(오른쪽 클릭: 단어로 나누기)') : '');
+      h.addEventListener('pointerdown', ev => { if (ev.button !== 0) return; ev.preventDefault(); ev.stopPropagation(); useLine(p.id, w); });
+      h.addEventListener('contextmenu', ev => {
+        ev.preventDefault(); ev.stopPropagation(); if (!l.words) return;
+        const toWords = !split;
+        if (wordMode) toWords ? S.joinLines.delete(l.key) : S.joinLines.add(l.key);
+        else toWords ? S.splitLines.add(l.key) : S.splitLines.delete(l.key);
+        drawOverlay(p);
+      });
+      e.ov.appendChild(h);
+    }
   }
 }
 async function loadHints(p, force) {
@@ -596,7 +635,7 @@ async function loadHints(p, force) {
 }
 function useLine(pid, l) {
   const p = pageOf(pid); if (!p) return;
-  if (p.annots.some(x => x.lineKey === l.key)) return;
+  if (p.annots.some(x => x.lineKey === l.key || (x.lineKey && x.cover && Math.min(x.cover[2], l.cover[2]) - Math.max(x.cover[0], l.cover[0]) > 1 && Math.min(x.cover[3], l.cover[3]) - Math.max(x.cover[1], l.cover[1]) > 1))) return;
   const a = { id: uid++, type: 'text', ax: l.ax, ay: l.ay, size: l.size, color: '#000000', text: l.text, orig: l.text, font: 'sans', base: BASE, kind: l.kind || 'ocr', rot: l.rot, white: true, cover: l.cover, lineKey: l.key };
   setFontOf(p, a, l.font || 'sans');
   change(() => p.annots.push(a));
@@ -628,7 +667,7 @@ function setTool(t) {
   $('textOpts').classList.toggle('act', t === 'text' || t === 'edit');
   for (const p of S.pages) { drawOverlay(p); const e = els.get(p.id); if (e) t === 'edit' ? hintObs.observe(e.pg) : hintObs.unobserve(e.pg); }
   if (t === 'edit') localFontList();
-  if (t === 'edit') toast('점선 상자를 누르면 그 줄을 고칠 수 있어요. 스캔본은 처음에 글자 인식(OCR)을 해요.', 4000);
+  if (t === 'edit') toast('점선 상자를 누르면 고칠 수 있어요. 오른쪽 클릭하면 단어별로 나눠요.', 4000);
 }
 document.querySelectorAll('#tools button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 $('fSize').addEventListener('change', () => {
@@ -641,6 +680,8 @@ $('fFont').addEventListener('change', () => {
   const [p, a] = S.selAnnot != null ? findAnnot(S.selAnnot) : []; if (a && a.type === 'text') change(() => { setFontOf(p, a, $('fFont').value); a.ownFont = true; });
 });
 function syncOpts(a) { if (!a || a.type !== 'text') return; $('fSize').value = a.size; $('fColor').value = a.color || '#000000'; $('fFont').value = fontOf(a); }
+$('fUnit').value = lsGet('unit', 'line');
+$('fUnit').addEventListener('change', () => { lsSet('unit', $('fUnit').value); S.splitLines.clear(); S.joinLines.clear(); for (const p of S.pages) drawOverlay(p); });
 $('bOcr').onclick = async () => {
   const p = pageOf(S.cur); if (!p) return;
   if (S.tool !== 'edit') setTool('edit');
@@ -849,29 +890,39 @@ function stripText(pg, covers, doc) {
   const reps = [], got = new Map();
   let ops = []; const arrStack = [];
   const td = (x, y) => { tlm = mmul([1, 0, 0, 1, x, y], tlm); tm = tlm; lost = false; };
+  // 글자 하나하나의 위치를 계산해서, 고칠 상자 안에 들어오는 글자만 골라냄
   const show = (items, span, prefix) => {
     if (lost || !gs.fi || !gs.fs) { lost = lost || !gs.fi; return; }
-    let tx = 0;
-    for (const it of items) {
-      if (it.t === 'num') { tx -= it.v / 1000 * gs.fs * gs.th; continue; }
-      if (it.t !== 'str') continue;
-      const s = it.v;
-      if (gs.fi.two) { for (let k = 0; k + 1 < s.length; k += 2) { const c = (s.charCodeAt(k) << 8) | s.charCodeAt(k + 1); tx += (gs.fi.w(c) / 1000 * gs.fs + gs.tc) * gs.th; } }
-      else for (let k = 0; k < s.length; k++) { const c = s.charCodeAt(k); tx += (gs.fi.w(c) / 1000 * gs.fs + gs.tc + (c === 32 ? gs.tw : 0)) * gs.th; }
-    }
-    const m0 = mmul(tm, gs.ctm), m1 = mmul(mmul([1, 0, 0, 1, tx, 0], tm), gs.ctm);
-    const [x0, y0] = mpt(m0, 0, 0), [x1, y1] = mpt(m1, 0, 0);
+    const k = gs.fs * gs.th, step = gs.fi.two ? 2 : 1;
+    const M = mmul(tm, gs.ctm);
+    let tx = 0; const gl = [];
+    items.forEach((it, ii) => {
+      if (it.t === 'num') { tx -= it.v / 1000 * gs.fs * gs.th; return; }
+      if (it.t !== 'str') return;
+      const st = it.v;
+      for (let q = 0; q + step - 1 < st.length; q += step) {
+        const c = step === 2 ? (st.charCodeAt(q) << 8) | st.charCodeAt(q + 1) : st.charCodeAt(q);
+        const adv = (gs.fi.w(c) / 1000 * gs.fs + gs.tc + (step === 1 && c === 32 ? gs.tw : 0)) * gs.th;
+        gl.push({ ii, bytes: st.substr(q, step), x0: tx, x1: tx + adv, adv }); tx += adv;
+      }
+    });
+    const [ux0, uy0] = mpt(M, 0, 0), [ux1, uy1] = mpt(M, tx, 0);
     tm = mmul([1, 0, 0, 1, tx, 0], tm);
-    if (Math.abs(y1 - y0) > 0.5 || x1 <= x0) return;
-    for (const c of covers) {
-      const [cx0, cy0, cx1, cy1] = c.rect;
-      if (y0 < cy0 || y0 > cy1) continue;
-      const ov = Math.min(x1, cx1) - Math.max(x0, cx0);
-      if (ov < (x1 - x0) * 0.5) continue;
-      const k = gs.fs * gs.th; if (!k) return;
-      matches.push({ c, span, prefix, tx, k, fi: gs.fi, fname: gs.fname, fs: gs.fs, th: gs.th, tc: gs.tc, tw: gs.tw });
-      got.set(c.id, (got.get(c.id) || 0) + ov); return;
-    }
+    if (Math.abs(uy1 - uy0) > 0.5 || ux1 <= ux0 || !k) return;
+    const sx = (ux1 - ux0) / tx;
+    const owner = gl.map(g => {
+      if (!(g.adv > 0)) return null;
+      const mid = ux0 + (g.x0 + g.x1) / 2 * sx;
+      return covers.find(c => uy0 >= c.rect[1] && uy0 <= c.rect[3] && mid >= c.rect[0] && mid <= c.rect[2]) || null;
+    });
+    if (!owner.some(Boolean)) return;
+    const m = { span, prefix, items, gl, owner, k, fi: gs.fi, fname: gs.fname, fs: gs.fs, th: gs.th, tc: gs.tc, tw: gs.tw };
+    gl.forEach((g, i) => {
+      const c = owner[i]; if (!c) return;
+      const a = ux0 + g.x0 * sx, b = ux0 + g.x1 * sx;
+      const r = got.get(c.id) || [Infinity, -Infinity]; got.set(c.id, [Math.min(r[0], a), Math.max(r[1], b)]);
+    });
+    matches.push(m);
   };
   for (const t of toks) {
     if (t.t === '[') { arrStack.push(ops); ops = []; ops.s = t.s; continue; }
@@ -901,35 +952,52 @@ function stripText(pg, covers, doc) {
       case '"': gs.tw = n(3) || 0; gs.tc = n(2) || 0; td(0, -gs.tl); if (a.length) show([a[a.length - 1]], span, `${n(3)} Tw ${n(2)} Tc T* `); break;
     }
   }
-  const orig = new Set();
+  // 새 글자를 원래 폰트 코드로 바꿀 수 있으면 원래 폰트로, 아니면 그 자리를 비움
+  const hex2 = b => { let h = ''; for (let i = 0; i < b.length; i++) h += b.charCodeAt(i).toString(16).padStart(2, '0'); return h; };
+  const orig = new Set(), ins = new Map();
   for (const c of covers) {
-    const ms = matches.filter(m => m.c === c); if (!ms.length) continue;
-    let done = false;
-    if (c.text && !c.text.includes('\n') && c.keepFont && ms.every(m => m.fname === ms[0].fname)) {
-      const m = ms[0]; const rv = cmapRev(fontsDict, m.fname, m.fi, ctx);
-      if (rv) {
-        let hex = '', w = 0, ok = true; const parts = [];
-        for (const ch of c.text) {
-          const code = rv.get(ch);
-          if (code === undefined) {
-            if (ch === ' ') { if (hex) { parts.push(`<${hex}>`); hex = ''; } const sp = 250; parts.push(String(-sp)); w += (sp / 1000 * m.fs + m.tc) * m.th; continue; }
-            ok = false; break;
-          }
-          hex += code.toString(16).padStart(m.fi.two ? 4 : 2, '0');
-          w += (m.fi.w(code) / 1000 * m.fs + m.tc + (!m.fi.two && code === 32 ? m.tw : 0)) * m.th;
-        }
-        if (ok) {
-          if (hex) parts.push(`<${hex}>`);
-          const total = ms.reduce((t, x) => t, 0);
-          const adj = (w - m.tx) / m.k * 1000; // 원래 폭과 같게 맞춰 뒤 글자 위치 유지
-          reps.push([m.span[0], m.span[1], `${m.prefix}[${parts.join(' ')} ${adj.toFixed(3)}] TJ`]);
-          for (const x of ms.slice(1)) reps.push([x.span[0], x.span[1], `${x.prefix}[${(-x.tx / x.k * 1000).toFixed(3)}] TJ`]);
-          orig.add(c.id); done = true;
-        }
+    const m = matches.find(x => x.owner.includes(c)); if (!m) continue;
+    if (!c.text || c.text.includes('\n') || !c.keepFont) continue;
+    const rv = cmapRev(fontsDict, m.fname, m.fi, ctx); if (!rv) continue;
+    let hex = '', w = 0, ok = true; const parts = [];
+    for (const ch of c.text) {
+      const code = rv.get(ch);
+      if (code === undefined) {
+        if (ch === ' ') { if (hex) { parts.push(`<${hex}>`); hex = ''; } parts.push('-250'); w += (0.25 * m.fs + m.tc) * m.th; continue; }
+        ok = false; break;
       }
+      hex += code.toString(16).padStart(m.fi.two ? 4 : 2, '0');
+      w += (m.fi.w(code) / 1000 * m.fs + m.tc + (!m.fi.two && code === 32 ? m.tw : 0)) * m.th;
     }
-    if (!done) for (const x of ms) reps.push([x.span[0], x.span[1], `${x.prefix}[${(-x.tx / x.k * 1000).toFixed(3)}] TJ`]);
+    if (!ok) continue;
+    if (hex) parts.push(`<${hex}>`);
+    ins.set(c, { m, tokens: parts.join(' '), w }); orig.add(c.id);
   }
+  const emitted = new Set();
+  for (const m of matches) {
+    const out = []; let seg = null, segW = 0, gi = 0;
+    const flush = () => {
+      if (!seg) return;
+      const it = ins.get(seg);
+      if (it && it.m === m && !emitted.has(seg)) { out.push(it.tokens, ((segW - it.w) / m.k * 1000).toFixed(3)); emitted.add(seg); }
+      else out.push((-segW / m.k * 1000).toFixed(3));
+      seg = null; segW = 0;
+    };
+    m.items.forEach((it, ii) => {
+      if (it.t === 'num') { flush(); out.push(String(it.v)); return; }
+      if (it.t !== 'str') return;
+      let hex = '';
+      for (; gi < m.gl.length && m.gl[gi].ii === ii; gi++) {
+        const g = m.gl[gi], c = m.owner[gi];
+        if (c) { if (hex) { out.push(`<${hex}>`); hex = ''; } if (seg && seg !== c) flush(); seg = c; segW += g.adv; }
+        else { flush(); hex += hex2(g.bytes); }
+      }
+      if (hex) out.push(`<${hex}>`);
+    });
+    flush();
+    reps.push([m.span[0], m.span[1], `${m.prefix}[${out.join(' ')}] TJ`]);
+  }
+  for (const [id, r] of [...got]) got.set(id, r[1] - r[0]);
   got.orig = orig;
   if (!reps.length) return got;
   reps.sort((x, y) => y[0] - x[0]);
@@ -1340,5 +1408,5 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v7'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v8'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { S, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
