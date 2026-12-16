@@ -5,13 +5,15 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = abs('./lib/pdf.worker.min.mjs');
 const PDFOPT = { cMapUrl: abs('./lib/cmaps/'), cMapPacked: true, standardFontDataUrl: abs('./lib/standard_fonts/') };
 const PX = 96 / 72;           // 100% = 실제 크기
 const BASE = 1.036;           // NotoSansKR, line-height 1.2 에서 위쪽~기준선 비율(em)
+const FONTS = { sans: { file: './lib/fonts/NotoSansKR.ttf', base: 1.036 }, serif: { file: './lib/fonts/NotoSerifKR.ttf', base: 1.0325 } };
+const isSerifName = n => /serif|batang|myeongjo|myungjo|mincho|times|명조|바탕|georgia|garamond|song/i.test(n || '') && !/sans/i.test(n || '');
 const LH = 1.2;
 
 const $ = id => document.getElementById(id);
 const S = {
   sources: [], pages: [], name: '', handle: null, zoom: 1, tool: 'select',
   sel: new Set(), cur: null, dirty: false, undo: [], redo: [],
-  selAnnot: null, lines: new Map(), fontBytes: null,
+  selAnnot: null, lines: new Map(), fontBytes: {},
 };
 let uid = 1;
 const els = new Map();   // page id -> {pg, cv, ov, key, task}
@@ -307,7 +309,7 @@ function drawOverlay(p) {
     } else if (a.type === 'text') {
       if (a.cover) { const r = normRect(vp.convertToViewportRectangle(a.cover)); ov.appendChild(div('an cover', r[0], r[1], r[2] - r[0], r[3] - r[1])); }
       const [x, y] = vp.convertToViewportPoint(a.ax, a.ay);
-      const d = document.createElement('div'); d.className = 'an tx' + (a.white ? ' wh' : '');
+      const d = document.createElement('div'); d.className = 'an tx' + (a.white ? ' wh' : '') + (a.font === 'serif' ? ' serif' : '');
       d.dataset.aid = a.id;
       Object.assign(d.style, { left: x + 'px', top: y + 'px', fontSize: a.size * sc + 'px', color: a.color });
       const delta = (rotNow - a.rot + 360) % 360; if (delta) d.style.transform = `rotate(${delta}deg)`;
@@ -325,6 +327,7 @@ function div(cls, l, t, w, h) {
 }
 function selectAnnot(aid) {
   const prev = S.selAnnot; S.selAnnot = aid;
+  if (aid != null) { const [, a] = findAnnot(aid); syncOpts(a); if (a && a.type === 'text') $('textOpts').classList.add('act'); }
   for (const id of [prev, aid]) { if (id == null) continue; const [p] = findAnnot(id); if (p) drawOverlay(p); }
 }
 function pageOf(id) { return S.pages.find(p => p.id === id); }
@@ -348,7 +351,7 @@ function bindOverlay(ov, pid) {
     if (S.tool === 'text') {
       ev.preventDefault();
       const [ax, ay] = vp.convertToPdfPoint(x, y - +$('fSize').value * sc * BASE * 0.7);
-      const a = { id: uid++, type: 'text', ax, ay, size: +$('fSize').value || 11, color: $('fColor').value, text: '', rot: absRot(p), white: false };
+      const a = { id: uid++, type: 'text', ax, ay, size: +$('fSize').value || 11, color: $('fColor').value, text: '', font: $('fFont').value, rot: absRot(p), white: false };
       change(() => p.annots.push(a));
       editText(a.id, true);
     } else if (S.tool === 'white' || S.tool === 'hl') {
@@ -401,7 +404,7 @@ function startDrag(ev, p, aid, resize) {
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up);
 }
-function editText(aid, isNew) {
+function editText(aid, isNew, fromLine) {
   const [p, a] = findAnnot(aid); if (!a) return;
   S.selAnnot = aid; drawOverlay(p);
   const d = els.get(p.id).ov.querySelector(`.an.tx[data-aid="${aid}"]`); if (!d) return;
@@ -419,7 +422,13 @@ function editText(aid, isNew) {
       if (isNew && !before) { p.annots = p.annots.filter(x => x.id !== aid); S.undo.pop(); }
       drawOverlay(p); updateButtons(); return;
     }
-    if (txt === before && !isNew) { drawOverlay(p); return; }
+    if (fromLine && txt === a.orig) { // 안 바꿨으면 원래대로
+      p.annots = p.annots.filter(x => x.id !== aid); S.undo.pop(); S.selAnnot = null;
+      if (!S.undo.length) { S.dirty = false; setTitle(); }
+      drawOverlay(p); updateButtons(); return;
+    }
+    if (txt === before && !isNew && !fromLine) { drawOverlay(p); return; }
+    if (fromLine) { a.text = txt; S.dirty = true; setTitle(); drawOverlay(p); updateButtons(); return; }
     if (!isNew) S.undo.push(snapshot());
     if (!txt && !a.white) { p.annots = p.annots.filter(x => x.id !== aid); S.selAnnot = null; }
     else a.text = txt;
@@ -442,25 +451,28 @@ function deleteAnnot() {
 function lineKey(p) { return p.src + ':' + p.idx; }
 async function textLines(p) {
   const pr = proxy(p); const tc = await pr.getTextContent();
+  const fontNames = new Map();
+  try { await pr.getOperatorList(); for (const k of Object.keys(tc.styles)) { try { const fo = pr.commonObjs.get(k); fontNames.set(k, (fo && (fo.name || fo.loadedName)) || ''); } catch {} } } catch {}
   const items = [];
   for (const it of tc.items) {
     if (!it.str || !it.str.trim()) continue;
     const [a, b, c, d, e, f] = it.transform;
     if (Math.abs(b) > 0.01 || Math.abs(c) > 0.01 || a <= 0 || d <= 0) continue;
-    items.push({ x: e, y: f, w: it.width, h: Math.abs(d), s: it.str });
+    const st = tc.styles[it.fontName] || {};
+    items.push({ x: e, y: f, w: it.width, h: Math.abs(d), s: it.str, serif: st.fontFamily === 'serif' || isSerifName(fontNames.get(it.fontName)) });
   }
   items.sort((u, v) => (v.y - u.y) || (u.x - v.x));
   const lines = [];
   for (const it of items) {
     const L = lines.find(l => Math.abs(l.y - it.y) < it.h * 0.35 && it.x >= l.x1 - it.h * 0.3 && it.x - l.x1 < it.h * 1.5);
     if (L) { if (it.x - L.x1 > it.h * 0.18 && !/\s$/.test(L.text) && !/^\s/.test(it.s)) L.text += ' '; L.text += it.s; L.x1 = Math.max(L.x1, it.x + it.w); L.h = Math.max(L.h, it.h); }
-    else lines.push({ x0: it.x, x1: it.x + it.w, y: it.y, h: it.h, text: it.s });
+    else lines.push({ x0: it.x, x1: it.x + it.w, y: it.y, h: it.h, text: it.s, serif: it.serif });
   }
   const v0 = pr.getViewport({ scale: 1, rotation: 0 });
   return lines.map(l => {
     const [bx, by] = v0.convertToViewportPoint(l.x0, l.y);
     const [ax, ay] = v0.convertToPdfPoint(bx, by - BASE * l.h);
-    return { text: l.text.trim(), size: +l.h.toFixed(2), rot: 0, ax, ay, cover: [l.x0 - 0.5, l.y - l.h * 0.28, l.x1 + 0.5, l.y + l.h * 0.92] };
+    return { text: l.text.trim(), font: l.serif ? 'serif' : 'sans', size: +l.h.toFixed(2), rot: 0, ax, ay, cover: [l.x0 - 0.5, l.y - l.h * 0.28, l.x1 + 0.5, l.y + l.h * 0.92] };
   });
 }
 let ocrWorker = null;
@@ -505,7 +517,7 @@ async function ocrLines(p) {
       const sizePx = Math.max(4, (baseY - y0) / 0.8);
       const [ax, ay] = vp.convertToPdfPoint(x0, baseY - BASE * sizePx);
       const cover = normRect([...vp.convertToPdfPoint(x0 - 2, y0 - 2), ...vp.convertToPdfPoint(x1 + 2, y1 + 2)]);
-      out.push({ text: koFix(text), size: +(sizePx / sc).toFixed(2), rot, ax, ay, cover });
+      out.push({ text: koFix(text), font: $('fFont').value, size: +(sizePx / sc).toFixed(2), rot, ax, ay, cover });
     }
     return out;
   } finally { busy(p.id, null); }
@@ -549,9 +561,9 @@ async function loadHints(p, force) {
 }
 function useLine(pid, l) {
   const p = pageOf(pid); if (!p) return;
-  const a = { id: uid++, type: 'text', ax: l.ax, ay: l.ay, size: l.size, color: '#000000', text: l.text, rot: l.rot, white: true, cover: l.cover, lineKey: l.key };
+  const a = { id: uid++, type: 'text', ax: l.ax, ay: l.ay, size: l.size, color: '#000000', text: l.text, orig: l.text, font: l.font || 'sans', rot: l.rot, white: true, cover: l.cover, lineKey: l.key };
   change(() => p.annots.push(a));
-  editText(a.id, false);
+  editText(a.id, false, true);
 }
 const hintObs = new IntersectionObserver(ents => {
   if (S.tool !== 'edit') return;
@@ -573,6 +585,10 @@ $('fSize').addEventListener('change', () => {
 $('fColor').addEventListener('change', () => {
   const [p, a] = S.selAnnot != null ? findAnnot(S.selAnnot) : []; if (a && a.type === 'text') change(() => { a.color = $('fColor').value; });
 });
+$('fFont').addEventListener('change', () => {
+  const [p, a] = S.selAnnot != null ? findAnnot(S.selAnnot) : []; if (a && a.type === 'text') change(() => { a.font = $('fFont').value; });
+});
+function syncOpts(a) { if (!a || a.type !== 'text') return; $('fSize').value = a.size; $('fColor').value = a.color || '#000000'; $('fFont').value = a.font || 'sans'; }
 $('bOcr').onclick = async () => {
   const p = pageOf(S.cur); if (!p) return;
   if (S.tool !== 'edit') setTool('edit');
@@ -581,16 +597,16 @@ $('bOcr').onclick = async () => {
 };
 
 /* ---------- PDF 만들기 (저장·나누기·인쇄 공용) ---------- */
-async function fontBytes() {
-  if (!S.fontBytes) S.fontBytes = new Uint8Array(await (await fetch('./lib/fonts/NotoSansKR.ttf')).arrayBuffer());
-  return S.fontBytes;
+async function fontBytes(key = 'sans') {
+  if (!S.fontBytes[key]) S.fontBytes[key] = new Uint8Array(await (await fetch(FONTS[key].file)).arrayBuffer());
+  return S.fontBytes[key];
 }
 let hbMod = null;
 // 쓴 글자만 담은 작은 폰트 만들기 (pdf-lib 자체 subset은 한글이 깨져서 harfbuzz 사용)
-async function subsetFont(text) {
+async function subsetFont(text, key = 'sans') {
   if (!hbMod) hbMod = await WebAssembly.compile(await (await fetch('./lib/hb-subset.wasm')).arrayBuffer());
   const E = (await WebAssembly.instantiate(hbMod, {})).exports;
-  const fb = await fontBytes();
+  const fb = await fontBytes(key);
   const ptr = E.malloc(fb.length); new Uint8Array(E.memory.buffer).set(fb, ptr);
   const blob = E.hb_blob_create(ptr, fb.length, 2, 0, 0); const face = E.hb_face_create(blob, 0); E.hb_blob_destroy(blob);
   const input = E.hb_subset_input_create_or_fail();
@@ -619,11 +635,12 @@ async function buildPdf(list) {
     const cps = await out.copyPages(doc, idxs.map(i => list[i].idx));
     idxs.forEach((i, k) => copied[i] = cps[k]);
   }
-  let font = null;
-  const allText = list.flatMap(p => p.annots.filter(a => a.type === 'text' && a.text).map(a => a.text)).join('');
-  if (allText) {
+  const fonts = {};
+  for (const key of Object.keys(FONTS)) {
+    const t = list.flatMap(p => p.annots.filter(a => a.type === 'text' && a.text && (a.font || 'sans') === key).map(a => a.text)).join('');
+    if (!t) continue;
     out.registerFontkit(window.fontkit);
-    font = await out.embedFont(await subsetFont(allText.replace(/\n/g, '')), { subset: false });
+    fonts[key] = await out.embedFont(await subsetFont(t.replace(/\n/g, ''), key), { subset: false });
   }
   list.forEach((p, i) => {
     const pg = copied[i]; out.addPage(pg); pg.setRotation(degrees(absRot(p)));
@@ -634,6 +651,7 @@ async function buildPdf(list) {
         const [x0, y0, x1, y1] = a.rect;
         pg.drawRectangle({ x: x0, y: y0, width: x1 - x0, height: y1 - y0, color: a.type === 'box' ? rgb(1, 1, 1) : rgb(1, 0.9, 0), opacity: a.type === 'hl' ? 0.4 : 1, blendMode: a.type === 'hl' ? 'Multiply' : undefined });
       } else if (a.type === 'text') {
+        const font = fonts[a.font || 'sans'], fb = FONTS[a.font || 'sans'].base;
         const v1 = vpOf(p, 1, a.rot);
         const [vx, vy] = v1.convertToViewportPoint(a.ax, a.ay);
         const lines = (a.text || '').split('\n');
@@ -652,7 +670,7 @@ async function buildPdf(list) {
         const ang = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]) * 180 / Math.PI;
         lines.forEach((ln, k) => {
           if (!ln) return;
-          const [x, y] = v1.convertToPdfPoint(vx, vy + BASE * a.size + k * LH * a.size);
+          const [x, y] = v1.convertToPdfPoint(vx, vy + fb * a.size + k * LH * a.size);
           pg.drawText(ln, { x, y, size: a.size, font, color: hexRgb(a.color), rotate: degrees(ang) });
         });
       }

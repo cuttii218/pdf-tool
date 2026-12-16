@@ -1,4 +1,5 @@
 @font-face{font-family:NotoKR;src:url(lib/fonts/NotoSansKR.ttf) format("truetype");font-display:swap}
+@font-face{font-family:NotoSerifKR;src:url(lib/fonts/NotoSerifKR.ttf) format("truetype");font-display:swap}
 :root{--bar:#1f2a44;--bar2:#2b3858;--ink:#1d2433;--mut:#5b6476;--bg:#e9ecf1;--line:#d3d8e0;--acc:#2563eb;--danger:#c0262d;color-scheme:light}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
@@ -40,6 +41,8 @@ input{font:inherit}
 .an.cover{background:#fff;pointer-events:none}
 .an.tx{font-family:NotoKR,sans-serif;line-height:1.2;white-space:pre;padding:0;margin:0;min-width:2px;min-height:1em}
 .an.tx.wh{background:#fff}
+.an.tx.serif{font-family:NotoSerifKR,serif}
+#fFont{padding:3px 4px;border-radius:5px;border:1px solid #3c4a6e;font:inherit}
 .an.tx[contenteditable]{outline:1.5px dashed var(--acc);cursor:text;background:#fff8}
 .an.tx.wh[contenteditable]{background:#fff}
 .tool-select .an{cursor:move}

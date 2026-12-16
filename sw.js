@@ -1,4 +1,4 @@
-const V = 'pdft-v2';
+const V = 'pdft-v3';
 // 앱을 고치면 위 v1 숫자를 올려주세요
 const CORE = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs', 'lib/pdf-lib.min.js', 'lib/fontkit.umd.min.js'];
