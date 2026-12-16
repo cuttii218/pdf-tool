@@ -17,7 +17,7 @@ input{font:inherit}
 #top label{display:flex;align-items:center;gap:3px;font-size:13px}
 #fSize{width:56px;padding:3px 4px;border-radius:5px;border:1px solid #3c4a6e}
 #fColor{width:30px;height:28px;padding:0;border:0;background:none;cursor:pointer}
-#textOpts{display:none}#textOpts.act{display:flex}
+#top #textOpts{display:none}#top #textOpts.act{display:flex}
 #wrap{flex:1;display:flex;overflow:hidden}
 #side{width:168px;flex:none;background:#f6f7fa;border-right:1px solid var(--line);overflow-y:auto}
 #thumbs{padding:10px 8px;display:flex;flex-direction:column;gap:10px;align-items:center;min-height:100%}
