@@ -8,32 +8,43 @@ $cmd = $null; $icon = $null; $how = ''; $seen = @()
 $sh = New-Object -ComObject WScript.Shell
 function Val($path, $name) { try { $p = Get-ItemProperty -LiteralPath $path -ErrorAction Stop; return [string]($p.$name) } catch { return $null } }
 
-# 1) Edge가 '연결 프로그램'(파일 열기)용으로 등록한 명령 (앱 이름이 PDF 도구이고 --app-id 가 있는 것)
-foreach ($k in Get-ChildItem -LiteralPath 'HKCU:\Software\Classes' -ErrorAction SilentlyContinue) {
-  $n = $k.PSChildName
-  if ($n.StartsWith('.') -or $n -eq '*') { continue }
-  $an = Val "HKCU:\Software\Classes\$n\Application" 'ApplicationName'
-  if ($an -and $an -like '*PDF 도구*') {
+# 바로가기에서 앱 ID 알아내기
+$appId = $null; $lnkCmd = $null; $lnkIcon = $null
+foreach ($d in @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:USERPROFILE\Desktop", "$env:OneDrive\Desktop", "$env:OneDrive\바탕 화면")) {
+  if ($appId -or -not $d -or -not (Test-Path -LiteralPath $d)) { continue }
+  foreach ($f in Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -ErrorAction SilentlyContinue) {
+    $l = $sh.CreateShortcut($f.FullName)
+    if ($f.BaseName -like '*PDF 도구*' -and $l.Arguments -match '--app-id=([a-z]+)') { $appId = $Matches[1]; $lnkCmd = "`"$($l.TargetPath)`" $($l.Arguments) `"%1`""; $lnkIcon = [string]$l.IconLocation; break }
+  }
+}
+Write-Host "앱 ID: $appId"
+$ok = { param($c) $c -and $c -like '*--app-id=*' -and (-not $appId -or $c -like "*$appId*") }
+# 1) .pdf '연결 프로그램' 후보 목록에서 PDF 도구의 파일 열기 명령 찾기
+foreach ($root in 'HKCU:\Software\Classes', 'HKLM:\Software\Classes') {
+  if ($cmd) { break }
+  $ow = "$root\.pdf\OpenWithProgids"
+  if (-not (Test-Path -LiteralPath $ow)) { continue }
+  foreach ($prog in (Get-Item -LiteralPath $ow).GetValueNames()) {
+    if (-not $prog) { continue }
+    $c = Val "HKCU:\Software\Classes\$prog\shell\open\command" '(default)'
+    if (& $ok $c) { $cmd = $c; $icon = Val "HKCU:\Software\Classes\$prog\Application" 'ApplicationIcon'; $how = "연결 프로그램 후보: $prog"; break }
+  }
+}
+# 1-2) 그래도 없으면 등록된 모든 명령에서 앱 ID로 찾기
+if (-not $cmd -and $appId) {
+  foreach ($k in Get-ChildItem -LiteralPath 'HKCU:\Software\Classes' -ErrorAction SilentlyContinue) {
+    $n = $k.PSChildName; if ($n.StartsWith('.') -or $n -eq '*') { continue }
     $c = Val "HKCU:\Software\Classes\$n\shell\open\command" '(default)'
-    if ($c -and $c -like '*--app-id=*') {
-      $cmd = $c; $icon = Val "HKCU:\Software\Classes\$n\Application" 'ApplicationIcon'; $how = "연결 프로그램 등록: $n"; break
-    }
+    if (& $ok $c) { $cmd = $c; $icon = Val "HKCU:\Software\Classes\$n\Application" 'ApplicationIcon'; $how = "등록 정보: $n"; break }
   }
 }
-# 2) 못 찾으면 "PDF 도구" 바로가기에서 읽기
 if (-not $cmd) {
-  $dirs = @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:USERPROFILE\Desktop", "$env:OneDrive\Desktop", "$env:OneDrive\바탕 화면")
-  foreach ($d in $dirs) {
-    if ($cmd -or -not $d -or -not (Test-Path -LiteralPath $d)) { continue }
-    foreach ($f in Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -ErrorAction SilentlyContinue) {
-      $l = $sh.CreateShortcut($f.FullName)
-      if ($l.Arguments -like '*--app-id=*') { $seen += "$($f.BaseName) | $($l.Arguments)" }
-      if ($f.BaseName -like '*PDF 도구*' -and $l.Arguments -like '*--app-id=*') {
-        $cmd = "`"$($l.TargetPath)`" $($l.Arguments) `"%1`""; $icon = [string]$l.IconLocation; $how = "바로가기: $($f.Name)"; break
-      }
-    }
-  }
+  Write-Host '(진단) .pdf 연결 프로그램 후보:'
+  $ow = 'HKCU:\Software\Classes\.pdf\OpenWithProgids'
+  if (Test-Path -LiteralPath $ow) { foreach ($prog in (Get-Item -LiteralPath $ow).GetValueNames()) { Write-Host "  $prog => $(Val "HKCU:\Software\Classes\$prog\shell\open\command" '(default)')" } }
 }
+# 2) 마지막 수단: 바로가기 명령 (파일이 안 넘어갈 수 있음)
+if (-not $cmd -and $lnkCmd) { $cmd = $lnkCmd; $icon = $lnkIcon; $how = '바로가기 (파일 열기 명령을 못 찾음 - 파일이 안 열릴 수 있어요)' }
 if (-not $cmd -or $cmd -notlike '*--app-id=*') {
   Write-Host 'PDF 도구 앱을 찾지 못했어요. 아래 내용을 알려주세요:'
   $seen | ForEach-Object { Write-Host "  $_" }
