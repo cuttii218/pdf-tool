@@ -1,2 +1,9 @@
 @echo off
-powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand JABiAGEAcwBlACAAPQAgACcASABLAEMAVQA6AFwAUwBvAGYAdAB3AGEAcgBlAFwAQwBsAGEAcwBzAGUAcwBcAFMAeQBzAHQAZQBtAEYAaQBsAGUAQQBzAHMAbwBjAGkAYQB0AGkAbwBuAHMAXAAuAHAAZABmAFwAcwBoAGUAbABsACcACgBmAG8AcgBlAGEAYwBoACAAKAAkAHYAIABpAG4AIAAnAFAARABGAFQAbwBvAGwALgBPAHAAZQBuACcALAAgACcAUABEAEYAVABvAG8AbAAuAE0AZQByAGcAZQAnACkAIAB7ACAAUgBlAG0AbwB2AGUALQBJAHQAZQBtACAALQBQAGEAdABoACAAIgAkAGIAYQBzAGUAXAAkAHYAIgAgAC0AUgBlAGMAdQByAHMAZQAgAC0ARgBvAHIAYwBlACAALQBFAHIAcgBvAHIAQQBjAHQAaQBvAG4AIABTAGkAbABlAG4AdABsAHkAQwBvAG4AdABpAG4AdQBlACAAfQAKAFcAcgBpAHQAZQAtAEgAbwBzAHQAIAAnAFAARABGACAAxLNsrSAAsMZ00K25IABUunSyfLkgAMDJ4Ma0xZTGLgAnAAoAUgBlAGEAZAAtAEgAbwBzAHQAIAAnANTFMNF8uSAABLJ0uXS6IADrsgDWlMYnAAoA
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText('%~f0',[Text.Encoding]::UTF8); $i=$s.IndexOf('#'+'PS1'); iex $s.Substring($i)"
+exit /b
+#PS1
+$base = 'HKCU:\Software\Classes\SystemFileAssociations\.pdf\shell'
+foreach ($v in 'PDFTool.Open', 'PDFTool.Merge') { Remove-Item -Path "$base\$v" -Recurse -Force -ErrorAction SilentlyContinue }
+Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('SendTo')) 'PDF 도구로 합치기.lnk') -Force -ErrorAction SilentlyContinue
+Write-Host 'PDF 도구 우클릭 메뉴를 지웠어요.'
+Read-Host '엔터를 누르면 닫혀요'

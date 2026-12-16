@@ -1502,11 +1502,11 @@ if ('launchQueue' in window) {
   launchQueue.setConsumer(params => {
     if (!params.files || !params.files.length) return;
     burst.push(...params.files);
-    clearTimeout(timer); timer = setTimeout(flush, $('merge').open ? 300 : 1500);
+    clearTimeout(timer); timer = setTimeout(flush, 500);
   });
 }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v13'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v14'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, S, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
