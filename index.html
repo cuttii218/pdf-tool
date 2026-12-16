@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 도구</title>
+<meta name="claude:search" content="광고와 업데이트 알림 없이 PC 안에서만 동작하는 PDF 편집기. PDF를 열어 보고, 페이지를 회전·삭제·순서 변경·합치기 하고, 글자를 넣거나 OCR로 인식한 글자를 고치고, 인쇄하고, 페이지를 여러 파일로 나눠 파일명을 붙여 저장한다. 알PDF 같은 PDF 뷰어·편집기.">
+<meta name="theme-color" content="#1f2a44">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <div class="grp">
+    <button id="bOpen" title="열기 (Ctrl+O)">열기</button>
+    <button id="bSave" title="저장 (Ctrl+S)">저장</button>
+    <button id="bSaveAs" title="다른 이름으로 저장 (Ctrl+Shift+S)">다른 이름으로</button>
+    <button id="bPrint" title="인쇄 (Ctrl+P)">인쇄</button>
+  </div>
+  <div class="grp">
+    <button id="bUndo" title="되돌리기 (Ctrl+Z)">↶</button>
+    <button id="bRedo" title="다시 실행 (Ctrl+Y)">↷</button>
+  </div>
+  <div class="grp">
+    <button id="bRotL" title="선택 페이지 왼쪽으로 회전">⟲ 회전</button>
+    <button id="bRotR" title="선택 페이지 오른쪽으로 회전">⟳ 회전</button>
+    <button id="bDel" title="선택 페이지 삭제 (Delete)">페이지 삭제</button>
+    <button id="bAdd" title="다른 PDF를 뒤에 붙이기">PDF 합치기</button>
+    <button id="bExtract" title="선택 페이지만 새 파일로 저장">추출</button>
+  </div>
+  <div class="grp tools" id="tools">
+    <button data-tool="select" class="on" title="선택·이동 (V)">선택</button>
+    <button data-tool="text" title="글자 넣기 (T)">글자 넣기</button>
+    <button data-tool="edit" title="기존 글자 고치기 — 글자가 없는 스캔본은 OCR로 인식 (E)">글자 고치기</button>
+    <button data-tool="white" title="흰색으로 가리기 (W)">지우기</button>
+    <button data-tool="hl" title="형광펜 (H)">형광펜</button>
+  </div>
+  <div class="grp" id="textOpts">
+    <label title="글자 크기"><input id="fSize" type="number" min="4" max="96" step="0.5" value="11"> pt</label>
+    <input id="fColor" type="color" value="#000000" title="글자 색">
+    <button id="bOcr" title="이 페이지를 OCR로 다시 인식">OCR 다시</button>
+  </div>
+  <div class="grp right">
+    <button id="bSplit" class="primary" title="페이지 나누기 (Ctrl+D)">페이지 나누기</button>
+    <button id="bZo" title="축소">−</button>
+    <button id="bZoom" title="폭 맞춤">100%</button>
+    <button id="bZi" title="확대">+</button>
+  </div>
+</header>
+<main id="wrap">
+  <aside id="side"><div id="thumbs"></div></aside>
+  <section id="view">
+    <div id="empty">
+      <div class="emptybox">
+        <h1>PDF 도구</h1>
+        <p>PDF 파일을 여기로 끌어다 놓거나 <b>열기</b>를 누르세요.</p>
+        <p class="sub">파일은 이 PC 안에서만 처리되고 어디로도 전송되지 않아요.</p>
+        <button id="bOpen2" class="primary">PDF 열기</button>
+      </div>
+    </div>
+    <div id="pages"></div>
+  </section>
+</main>
+<div id="status"><span id="stName"></span><span id="stPage"></span><span id="stMsg"></span></div>
+<div id="toast"></div>
+<input id="fileIn" type="file" accept="application/pdf,.pdf" hidden>
+<input id="fileAdd" type="file" accept="application/pdf,.pdf" multiple hidden>
+
+<dialog id="dlg"><form method="dialog"><p id="dlgMsg"></p><input id="dlgIn" hidden><div id="dlgBtns"></div></form></dialog>
+
+<dialog id="split">
+  <div class="sp-head">
+    <h2>페이지 나누기</h2>
+    <label>기본 이름 <input id="spBase" size="22"></label>
+    <label>구분자 <input id="spSep" size="2" value="_"></label>
+    <span class="sp-folder">저장 폴더: <b id="spDir">지정 안 됨</b> <button id="spDirBtn">변경</button></span>
+    <span class="grow"></span>
+    <button id="spAll" title="모든 페이지를 한 장씩 나누기">한 장씩</button>
+    <button id="spReset" title="자르기 모두 취소">초기화</button>
+    <button id="spClose" title="닫기 (Esc)">닫기</button>
+  </div>
+  <p class="sp-help">페이지 사이의 <b>✂</b>를 눌러 자를 위치를 정하세요. 페이지를 클릭하면 저장에서 빼고, 다시 누르면 넣어요. 마우스를 올리면 오른쪽에 크게 보여요.</p>
+  <div class="sp-body">
+    <div id="spStrip"></div>
+    <div id="spPrev"><div class="ph">페이지에 마우스를 올려보세요</div></div>
+  </div>
+  <div id="spRows"></div>
+  <div class="sp-foot">
+    <span id="spPresetBox">버튼: <span id="spPresets"></span><button id="spAddPreset" title="자주 쓰는 이름 버튼 추가">+ 추가</button></span>
+    <span class="grow"></span>
+    <span id="spWarn"></span>
+    <button id="spGo" class="primary">저장</button>
+  </div>
+</dialog>
+
+<div id="printArea"></div>
+<script src="lib/pdf-lib.min.js"></script>
+<script src="lib/fontkit.umd.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

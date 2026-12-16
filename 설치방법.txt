@@ -1,0 +1,25 @@
+PDF 도구 - 설치 방법 (관리자 권한 필요 없음)
+
+1. GitHub에 올리기 (처음 한 번)
+   - github.com 가입 후 오른쪽 위 + → New repository
+   - 이름: pdf-tool (Public으로 선택) → Create repository
+   - "uploading an existing file" 링크 클릭 → 이 폴더 안의 파일·폴더를 전부 끌어다 놓기 → Commit changes
+     (index.html이 저장소 맨 위에 있어야 해요. 폴더째 올리면 안 됨)
+   - Settings → Pages → Branch: main / (root) → Save
+   - 1~2분 뒤 https://(아이디).github.io/pdf-tool/ 주소가 생겨요
+
+2. 앱으로 설치
+   - Edge로 위 주소 접속 → 주소창 오른쪽 "앱 사용 가능" 아이콘(또는 … → 앱 → 이 사이트를 앱으로 설치)
+   - 시작 메뉴·작업표시줄에 "PDF 도구"가 생겨요
+
+3. 기본 앱으로 지정
+   - 아무 PDF 우클릭 → 연결 프로그램 → 다른 앱 선택 → "PDF 도구" → 항상 사용
+   - 처음 열 때 "이 앱에서 파일을 열도록 허용할까요?" → 허용
+
+업데이트: 바뀐 파일만 GitHub에 다시 올리면, 앱을 다음에 켤 때 자동으로 반영돼요.
+
+단축키
+  Ctrl+O 열기 / Ctrl+S 저장 / Ctrl+Shift+S 다른 이름으로 / Ctrl+P 인쇄
+  Ctrl+Z 되돌리기 / Ctrl+Y 다시 실행 / Ctrl+D 페이지 나누기
+  V 선택 / T 글자 넣기 / E 글자 고치기 / W 지우기 / H 형광펜 / Delete 삭제
+  Ctrl+마우스휠 확대·축소
