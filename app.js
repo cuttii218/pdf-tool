@@ -1207,13 +1207,15 @@ addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) 
 addEventListener('drop', async e => {
   if (!e.dataTransfer.types.includes('Files')) return;
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover');
-  const items = [...e.dataTransfer.items].filter(i => i.kind === 'file');
-  const handles = await Promise.all(items.map(i => i.getAsFileSystemHandle ? i.getAsFileSystemHandle().catch(() => null) : null));
+  // 끌어다 놓은 목록은 이 순간에만 읽을 수 있어서, 기다리기(await) 전에 먼저 다 꺼내 둠
   const files = [...e.dataTransfer.files].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  const hp = [...e.dataTransfer.items].filter(i => i.kind === 'file').map(i => i.getAsFileSystemHandle ? i.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null));
   if (!files.length) { toast('PDF 파일만 열 수 있어요'); return; }
-  if (!S.pages.length) { await openFile(files[0], handles[0]?.kind === 'file' ? handles[0] : null); if (files.length > 1) appendFiles(files.slice(1)); return; }
+  const hs = await Promise.all(hp);
+  const handles = files.map(f => hs.find(h => h && h.kind === 'file' && h.name === f.name) || null);
+  if (!S.pages.length) { await openFile(files[0], handles[0]); if (files.length > 1) appendFiles(files.slice(1)); return; }
   const r = await ask(`${files.length}개 파일을 어떻게 할까요?`, [['취소', null], ['새로 열기', 'open'], ['뒤에 붙이기', 'add']]);
-  if (r === 'open') openFile(files[0], handles[0]?.kind === 'file' ? handles[0] : null);
+  if (r === 'open') openFile(files[0], handles[0]);
   else if (r === 'add') appendFiles(files, afterSel());
 });
 
