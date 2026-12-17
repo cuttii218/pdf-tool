@@ -1963,9 +1963,13 @@ if ('launchQueue' in window) {
   });
 }
 /* Edge 앱 창이 실제 크기보다 작게 그려지는 문제 우회: 창 바깥 크기와 안쪽 크기 차이가 비정상적으로 크면 창 크기를 살짝 바꿔 다시 계산시킴 */
+let fixAt = 0, fixTries = 0;
 function fixViewport() {
   const gap = window.outerHeight - window.innerHeight;
-  if (gap < 160 || document.fullscreenElement || !matchMedia('(display-mode: standalone)').matches) return;
+  if (gap < 160) { fixTries = 0; return; }
+  if (document.fullscreenElement || !matchMedia('(display-mode: standalone)').matches) return;
+  if (Date.now() - fixAt < 2500 || fixTries >= 3) return; // 계속 깜빡이지 않게 횟수 제한
+  fixAt = Date.now(); fixTries++;
   try { window.resizeBy(0, 1); setTimeout(() => { try { window.resizeBy(0, -1); } catch {} }, 60); } catch {}
 }
 for (const ev of ['focus', 'resize', 'pageshow']) addEventListener(ev, () => setTimeout(fixViewport, 150));
