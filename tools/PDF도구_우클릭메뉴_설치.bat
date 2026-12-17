@@ -44,7 +44,11 @@ if (-not $cmd) {
   if (Test-Path -LiteralPath $ow) { foreach ($prog in (Get-Item -LiteralPath $ow).GetValueNames()) { Write-Host "  $prog => $(Val "HKCU:\Software\Classes\$prog\shell\open\command" '(default)')" } }
 }
 # 2) 마지막 수단: 바로가기 명령 (파일이 안 넘어갈 수 있음)
-if (-not $cmd -and $lnkCmd) { $cmd = $lnkCmd; $icon = $lnkIcon; $how = '바로가기 (파일 열기 명령을 못 찾음 - 파일이 안 열릴 수 있어요)' }
+if (-not $cmd -and $lnkCmd) {
+  # 바로가기 명령에서 '주소 열기' 옵션(--app-url, --app-launch-source)을 빼야 Edge가 파일을 앱에 넘겨줌
+  $c = $lnkCmd -replace '\s--app-url=\S+', '' -replace '\s--app-launch-source=\d+', '' -replace '\s*"%1"\s*$', ''
+  $cmd = "$($c.TrimEnd()) -- `"%1`""; $icon = $lnkIcon; $how = '바로가기에서 만든 파일 열기 명령'
+}
 if (-not $cmd -or $cmd -notlike '*--app-id=*') {
   Write-Host 'PDF 도구 앱을 찾지 못했어요. 아래 내용을 알려주세요:'
   $seen | ForEach-Object { Write-Host "  $_" }
@@ -64,6 +68,7 @@ Remove-Item -LiteralPath "$base\PDFTool.Merge" -Recurse -Force -ErrorAction Sile
 
 # 합치기: '보내기' 메뉴 (선택한 파일을 한 번에 넘겨줌)
 $argv = ($rest -replace '"%1"', '' -replace '%1', '').Trim()
+if ($argv -notmatch '(^|\s)--$') { $argv = "$argv --" }
 $sendTo = [Environment]::GetFolderPath('SendTo')
 $lp = Join-Path $sendTo 'PDF 도구로 합치기.lnk'
 Remove-Item -LiteralPath $lp -Force -ErrorAction SilentlyContinue
