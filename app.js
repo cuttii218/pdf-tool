@@ -633,8 +633,8 @@ function drawOverlay(p) {
     } else if (a.type === 'erase') {
       const r = normRect(vp.convertToViewportRectangle(a.rect));
       const d = div('an erase' + (fresh ? ' ghost' : ''), r[0], r[1], r[2] - r[0], r[3] - r[1]); d.dataset.aid = a.id; d.dataset.mode = a.mode;
-      if (S.tool !== 'white') { if (fresh) continue; d.classList.add('passive'); delete d.dataset.aid; }
-      else if (S.selAnnot === a.id) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
+      if (fresh) continue; d.classList.add('passive'); delete d.dataset.aid; // 지운 자리는 상자로 남기지 않음 (되돌리기는 Ctrl+Z)
+      if (false) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
       ov.appendChild(d);
     } else if (a.type === 'img') {
       if (!fresh) { const o = normRect(vp.convertToViewportRectangle(a.orig)); ov.appendChild(div('an cover', o[0], o[1], o[2] - o[0], o[3] - o[1])); }
@@ -1008,6 +1008,10 @@ function deleteAnnot() {
   const aid = S.selAnnot; if (aid == null) return false;
   const [p, a0] = findAnnot(aid); if (!p) return false;
   if (a0.type === 'img') { change(() => { a0.del = true; }); S.selAnnot = null; drawOverlay(p); return true; }
+  if (a0.type === 'text' && a0.lineKey) { // 고친 글자를 지우면 원래 글자로 돌아가지 않고 그 자리를 비움
+    change(() => { p.annots = p.annots.filter(x => x.id !== aid); p.annots.push(a0.kind === 'pdf' ? { id: uid++, type: 'erase', rect: normRect(a0.cover), mode: 'text' } : { id: uid++, type: 'box', rect: normRect(a0.cover) }); });
+    S.selAnnot = null; drawOverlay(p); toast('지웠어요. 원래 글자로 되돌리려면 Ctrl+Z', 2500); return true;
+  }
   change(() => { p.annots = p.annots.filter(x => x.id !== aid); }); S.selAnnot = null; return true;
 }
 
@@ -1137,7 +1141,10 @@ function drawHints(p) {
   const ls = S.lines.get(lineKey(p) + '#ocr') || S.lines.get(lineKey(p));
   if (!ls) { if (isVisible(e.pg)) loadHints(p); return; }
   const usedR = p.annots.filter(a => a.type === 'text' && a.lineKey && a.cover).map(a => normRect(a.cover));
-  const hit = r => usedR.some(u => Math.min(u[2], r[2]) - Math.max(u[0], r[0]) > 1 && Math.min(u[3], r[3]) - Math.max(u[1], r[1]) > 1);
+  const erR = p.annots.filter(a => a.type === 'erase').map(a => normRect(a.rect));
+  const ov2 = (u, r) => Math.max(0, Math.min(u[2], r[2]) - Math.max(u[0], r[0])) * Math.max(0, Math.min(u[3], r[3]) - Math.max(u[1], r[1]));
+  const erased = r => erR.some(u => ov2(u, r) > (r[2] - r[0]) * (r[3] - r[1]) * 0.5);
+  const hit = r => erased(r) || usedR.some(u => Math.min(u[2], r[2]) - Math.max(u[0], r[0]) > 1 && Math.min(u[3], r[3]) - Math.max(u[1], r[1]) > 1);
   const vp = vpOf(p, scale());
   const wordMode = $('fUnit').value === 'word';
   for (const l of ls) {
@@ -2427,6 +2434,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v28'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v29'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
