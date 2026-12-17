@@ -1748,7 +1748,13 @@ $('bDel').onclick = delPages; $('bExtract').onclick = extract; $('bSplit').oncli
 $('bZi').onclick = () => rezoom(S.zoom * 1.2); $('bZo').onclick = () => rezoom(S.zoom / 1.2); $('bZoom').onclick = fitWidth;
 $('view').addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); rezoom(S.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); } }, { passive: false });
 
+// 진단: Ctrl+Shift+D → 창 크기 정보
+function diag() {
+  const r = x => { const b = document.querySelector(x).getBoundingClientRect(); return Math.round(b.top) + '~' + Math.round(b.bottom); };
+  return `창 ${outerWidth}x${outerHeight} / 화면 ${innerWidth}x${innerHeight} / html ${document.documentElement.clientHeight} / body ${r('body')} / 본문 ${r('#wrap')} / 배율 ${devicePixelRatio} / ${matchMedia('(display-mode: standalone)').matches ? '앱' : '브라우저'}`;
+}
 addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); const t = diag(); navigator.clipboard?.writeText(t).catch(() => {}); toast(t + '  (복사됨)', 12000); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !e.target.closest('dialog, [contenteditable]')) { e.preventDefault(); if (S.pages.length) openFind(); return; }
   if (e.key === 'F3' && S.find) { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); return; }
   if (e.target.closest('input, [contenteditable], dialog') || $('merge').open) return;
@@ -1978,5 +1984,5 @@ setInterval(fixViewport, 3000);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v20'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v21'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
