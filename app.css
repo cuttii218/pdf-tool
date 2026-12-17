@@ -205,3 +205,5 @@ dialog::backdrop{background:#0006}
 .rc{display:flex;width:100%;justify-content:space-between;gap:12px;padding:7px 10px;margin-bottom:3px;background:#fff;border:1px solid var(--line);text-align:left}
 .rc:hover{border-color:var(--acc);background:#f4f8ff}
 .rc-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rc-t{color:var(--mut);font-size:12px;flex:none}
+/* pdf.js가 글자 폭 측정용으로 body에 붙이는 캔버스 숨김 (빠지면 화면 아래가 검게 차지됨) */
+.hiddenCanvasElement{position:absolute;top:0;left:0;width:0;height:0;display:none}
