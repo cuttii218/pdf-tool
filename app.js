@@ -93,7 +93,33 @@ async function loadSource(bytes, name) {
 function pagesFrom(src) {
   return S.sources[src].proxies.map((pr, idx) => ({ id: uid++, src, idx, rot: 0, base: pr.rotate || 0, annots: [] }));
 }
+const isImg = f => /^image\/(jpeg|png|webp|gif|bmp)$/.test(f.type) || /\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name);
+const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+// 이미지 한 장을 A4 한 페이지 PDF로 (가로로 긴 사진은 가로 A4)
+async function imageToPdf(f) {
+  const { PDFDocument } = PDFLib;
+  const doc = await PDFDocument.create();
+  const raw = new Uint8Array(await f.arrayBuffer());
+  const bmp = await createImageBitmap(new Blob([raw], { type: f.type || 'image/jpeg' })); // 휴대폰 사진 회전 정보 반영
+  let img = null;
+  const jpg = /jpe?g$/i.test(f.type) || /\.jpe?g$/i.test(f.name), png = /png$/i.test(f.type) || /\.png$/i.test(f.name);
+  try { if (jpg) img = await doc.embedJpg(raw); else if (png) img = await doc.embedPng(raw); } catch { img = null; }
+  if (!img || img.width !== bmp.width || img.height !== bmp.height) { // 회전됐거나 다른 형식이면 다시 그려서 JPG로
+    const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
+    const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(bmp, 0, 0);
+    const b = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
+    img = await doc.embedJpg(new Uint8Array(await b.arrayBuffer()));
+  }
+  const land = img.width > img.height; const W = land ? 841.89 : 595.28, H = land ? 595.28 : 841.89;
+  const k = Math.min(W / img.width, H / img.height);
+  const pg = doc.addPage([W, H]);
+  pg.drawImage(img, { x: (W - img.width * k) / 2, y: (H - img.height * k) / 2, width: img.width * k, height: img.height * k });
+  return new File([await doc.save()], f.name.replace(/\.[^.]+$/, '') + '.pdf', { type: 'application/pdf', lastModified: f.lastModified });
+}
+async function asPdf(f) { return isImg(f) ? imageToPdf(f) : f; }
 async function openFile(file, handle) {
+  if (isImg(file)) { file = await asPdf(file); handle = null; }
+  if (handle) addRecent(handle);
   return openDocs([{ bytes: null, file }], file.name.replace(/\.pdf$/i, ''), handle, false);
 }
 async function openDocs(list, name, handle, dirty, order) {
@@ -120,6 +146,7 @@ async function openDocs(list, name, handle, dirty, order) {
   }
 }
 async function appendFiles(files, at) {
+  files = await Promise.all([...files].map(asPdf));
   if (!S.pages.length) { await openFile(files[0]); files = [...files].slice(1); if (!files.length) return; }
   status('붙이는 중…');
   const add = [];
@@ -135,11 +162,101 @@ async function appendFiles(files, at) {
 async function pickOpen() {
   if (window.showOpenFilePicker) {
     try {
-      const [h] = await showOpenFilePicker({ types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+      const [h] = await showOpenFilePicker({ types: [{ description: 'PDF·이미지', accept: { 'application/pdf': ['.pdf'], 'image/*': ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'] } }] });
       openFile(await h.getFile(), h);
     } catch (e) { if (e.name !== 'AbortError') console.error(e); }
   } else $('fileIn').click();
 }
+
+/* ---------- 찾기 (Ctrl+F) ---------- */
+async function findLinesOf(p) {
+  S.findLines ??= new Map();
+  const k = p.src + ':' + p.idx;
+  if (!S.findLines.has(k)) S.findLines.set(k, (async () => {
+    const out = [];
+    const ls = await textLines(p, true);
+    for (const l of ls) if (l.chars && l.chars.length) out.push({ chars: l.chars, y: l.y, h: l.h });
+    if (!out.length) { // 스캔본: 인식해 둔 OCR 결과가 있으면 그걸로 (글자 위치는 줄 안에서 비율로 추정)
+      const ocr = S.lines.get(lineKey(p) + '#ocr') || S.lines.get(lineKey(p)) || [];
+      for (const l of ocr) {
+        const r = normRect(l.cover), t = [...l.text], w = (r[2] - r[0]) / Math.max(1, t.length);
+        out.push({ rect: r, chars: t.map((ch, i) => ({ ch, x0: r[0] + i * w, x1: r[0] + (i + 1) * w })) });
+      }
+    }
+    return out;
+  })());
+  return S.findLines.get(k);
+}
+let findTimer = null;
+async function runFind(q) {
+  const F = S.find = { q, res: [], cur: -1 };
+  const norm = t => t.toLowerCase().replace(/\s+/g, '');
+  const nq = norm(q);
+  if (nq) {
+    $('fcount').textContent = '찾는 중…';
+    for (const p of S.pages) {
+      let ls; try { ls = await findLinesOf(p); } catch { continue; }
+      if (S.find !== F) return;
+      for (const l of ls) {
+        const cs = l.chars.filter(c => !/\s/.test(c.ch)); const str = norm(cs.map(c => c.ch).join(''));
+        if (str.length !== cs.length) continue;
+        for (let i = str.indexOf(nq); i >= 0; i = str.indexOf(nq, i + 1)) {
+          const a = cs[i], b = cs[i + nq.length - 1];
+          const rect = l.rect ? [a.x0, l.rect[1], b.x1, l.rect[3]] : [a.x0, l.y - l.h * 0.28, b.x1, l.y + l.h * 0.92];
+          F.res.push({ pid: p.id, rect });
+        }
+      }
+    }
+  }
+  if (S.find !== F) return;
+  F.cur = F.res.length ? 0 : -1;
+  for (const p of S.pages) drawFind(p);
+  findShow();
+}
+function drawFind(p) {
+  const e = els.get(p.id); if (!e) return;
+  let fl = e.fl; if (!fl) { fl = e.fl = document.createElement('div'); fl.className = 'findLayer'; }
+  if (fl.parentNode !== e.pg) e.pg.insertBefore(fl, e.ov);
+  fl.innerHTML = '';
+  const F = S.find; if (!F || !F.res.length) return;
+  const vp = vpOf(p, scale());
+  F.res.forEach((r, i) => {
+    if (r.pid !== p.id) return;
+    const v = normRect(vp.convertToViewportRectangle(r.rect));
+    const d = div('fh' + (i === F.cur ? ' cur' : ''), v[0] - 1, v[1], v[2] - v[0] + 2, v[3] - v[1]);
+    fl.appendChild(d);
+  });
+}
+function findShow(scroll = true) {
+  const F = S.find;
+  $('fcount').textContent = !F || !F.q ? '' : F.res.length ? `${F.cur + 1} / ${F.res.length}` : '없음';
+  $('fq').classList.toggle('none', !!(F && F.q && !F.res.length));
+  if (!scroll || !F || F.cur < 0) return;
+  const r = F.res[F.cur], p = pageOf(r.pid), e = els.get(r.pid); if (!p || !e) return;
+  const v = normRect(vpOf(p, scale()).convertToViewportRectangle(r.rect));
+  const view = $('view'), vr = view.getBoundingClientRect(), pr = e.pg.getBoundingClientRect();
+  view.scrollTop += pr.top - vr.top + v[1] - view.clientHeight / 3;
+  const x = pr.left - vr.left + v[0]; if (x < 20 || x > view.clientWidth - 40) view.scrollLeft += x - view.clientWidth / 3;
+}
+function findStep(d) {
+  const F = S.find; if (!F || !F.res.length) return;
+  const prev = F.res[F.cur]; F.cur = (F.cur + d + F.res.length) % F.res.length;
+  for (const id of new Set([prev.pid, F.res[F.cur].pid])) { const p = pageOf(id); if (p) drawFind(p); }
+  findShow();
+}
+function openFind() {
+  $('findbar').hidden = false; const q = $('fq');
+  const sel = getSelection().toString().trim(); if (sel && sel.length < 60 && !sel.includes('\n')) q.value = sel;
+  q.focus(); q.select(); if (q.value && (!S.find || S.find.q !== q.value)) runFind(q.value);
+}
+function closeFind() { $('findbar').hidden = true; S.find = null; for (const p of S.pages) drawFind(p); }
+$('fq').addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(() => runFind($('fq').value), 250); });
+$('fq').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); if (!S.find || S.find.q !== $('fq').value) runFind($('fq').value); else findStep(e.shiftKey ? -1 : 1); }
+  if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+});
+$('fnext').onclick = () => findStep(1); $('fprev').onclick = () => findStep(-1); $('fclose').onclick = closeFind;
+$('bFind').onclick = openFind;
 
 /* ---------- 탭 ---------- */
 function switchDoc(d) {
@@ -152,6 +269,7 @@ function switchDoc(d) {
   refresh(); $('view').scrollTop = S.scroll || 0; $('view').scrollLeft = S.scrollX || 0;
   for (const p of S.pages) drawOverlay(p);
   setTitle(); updateCur(); updateButtons();
+  $('fq').value = S.find?.q || ''; findShow(false); if (!S.find) $('findbar').hidden = true;
 }
 async function closeDoc(d, force) {
   if (!force && d.dirty) {
@@ -449,6 +567,7 @@ function drawOverlay(p) {
     }
   }
   if (S.tool === 'edit') drawHints(p);
+  if (S.find) drawFind(p);
 }
 function div(cls, l, t, w, h) {
   const d = document.createElement('div'); d.className = cls;
@@ -591,10 +710,10 @@ function deleteAnnot() {
 
 /* ---------- 글자 고치기: 기존 글자 찾기 / OCR ---------- */
 function lineKey(p) { return p.src + ':' + p.idx; }
-async function textLines(p) {
-  const pr = proxy(p); const tc = await pr.getTextContent();
+async function textLines(p, light) {
+  const pr = proxy(p); const tc = await textOf(p);
   const fontNames = new Map();
-  try { await pr.getOperatorList(); for (const k of Object.keys(tc.styles)) { try { const fo = pr.commonObjs.get(k); fontNames.set(k, (fo && (fo.name || fo.loadedName)) || ''); } catch {} } } catch {}
+  if (!light) try { await pr.getOperatorList(); for (const k of Object.keys(tc.styles)) { try { const fo = pr.commonObjs.get(k); fontNames.set(k, (fo && (fo.name || fo.loadedName)) || ''); } catch {} } } catch {}
   const items = [];
   for (const it of tc.items) {
     if (!it.str || !it.str.trim()) continue;
@@ -626,6 +745,7 @@ async function textLines(p) {
       cur.t += c.ch; cur.x1 = c.x1;
     }
     if (words.length > 1) line.words = words.map(w => mk(l, w.x0, w.x1, w.t));
+    line.chars = l.chars; line.y = l.y; line.h = l.h;
     return line;
   });
 }
@@ -740,6 +860,7 @@ async function loadHints(p, force) {
   try { await getLines(p, force); } catch (err) { console.error(err); toast('글자를 인식하지 못했어요'); return; }
   const cur = pageOf(p.id); if (cur && S.tool === 'edit') drawOverlay(cur);
   const ee = cur && els.get(cur.id); if (ee) { ee.tlKey = ''; buildTextLayer(cur, ee, scale()); }
+  S.findLines?.delete(p.src + ':' + p.idx);
 }
 function useLine(pid, l) {
   const p = pageOf(pid); if (!p) return;
@@ -1242,6 +1363,15 @@ async function saveAs(list = S.pages, name = S.name, isMain = true) {
     } else { download(bytes, name + '.pdf'); if (isMain) { S.dirty = false; setTitle(); } }
   } catch (e) { console.error(e); ask('저장하지 못했어요.\n' + (e.message || e), [['확인', null]]); } finally { status(''); }
 }
+async function saveBytes(bytes, name) {
+  if (window.showSaveFilePicker) {
+    let h;
+    try { h = await showSaveFilePicker({ suggestedName: name + '.pdf', types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] }); }
+    catch (e) { if (e.name === 'AbortError') return null; throw e; }
+    await writeHandle(h, bytes); toast(h.name + ' 저장했어요'); return h;
+  }
+  download(bytes, name + '.pdf'); return null;
+}
 async function extract() {
   const ts = S.pages.filter(p => S.sel.has(p.id));
   if (!ts.length) { ask('왼쪽 목록에서 뽑을 페이지를 먼저 선택하세요. (Ctrl·Shift로 여러 장 선택)', [['확인', null]]); return; }
@@ -1278,6 +1408,161 @@ async function printImages() {
   }
   await new Promise(r => setTimeout(r, 300)); window.print(); area.innerHTML = '';
 }
+
+/* ---------- 도구 메뉴 ---------- */
+$('bTools').onclick = e => { e.stopPropagation(); $('toolsMenu').hidden = !$('toolsMenu').hidden; };
+addEventListener('click', () => { $('toolsMenu').hidden = true; });
+$('mImg').onclick = () => { if (S.pages.length) openImgDlg(); };
+$('mCmp').onclick = () => { if (S.pages.length) openCmpDlg(); };
+$('mImgPdf').onclick = () => $('fileImgs').click();
+$('fileImgs').onchange = async e => {
+  const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return;
+  if (fs.length === 1) openFile(fs[0]); else mgOpen(fs.sort((x, y) => byName(x.name, y.name)));
+};
+
+/* 페이지를 이미지로 저장 */
+function openImgDlg() {
+  const n = S.pages.filter(p => S.sel.has(p.id)).length;
+  $('imgSel').disabled = !n; $('imgSelLb').textContent = n ? `선택한 ${n}페이지` : '선택한 페이지 (왼쪽 목록에서 선택)';
+  if (!n) $('imgAll').checked = true;
+  $('imgdlg').showModal();
+}
+$('imgCancel').onclick = () => $('imgdlg').close();
+$('imgGo').onclick = async () => {
+  const fmt = $('imgFmt').value, dpi = +$('imgDpi').value;
+  const list = $('imgSel').checked ? S.pages.filter(p => S.sel.has(p.id)) : S.pages;
+  $('imgdlg').close(); if (!list.length) return;
+  const nums = list.map(p => S.pages.indexOf(p) + 1);
+  try {
+    status('이미지 만드는 중…');
+    const doc = await pdfjsLib.getDocument({ data: await buildPdf(list), ...PDFOPT }).promise;
+    const out = [];
+    for (let i = 0; i < doc.numPages; i++) {
+      status(`이미지 만드는 중… ${i + 1}/${doc.numPages}`);
+      const pg = await doc.getPage(i + 1); const vp = pg.getViewport({ scale: dpi / 72 });
+      const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+      await pg.render({ canvasContext: cx, viewport: vp }).promise;
+      const b = await new Promise(r => cv.toBlob(r, fmt === 'png' ? 'image/png' : 'image/jpeg', 0.9));
+      out.push({ name: `${S.name}${list.length > 1 || S.pages.length > 1 ? '_' + nums[i] : ''}.${fmt}`, bytes: new Uint8Array(await b.arrayBuffer()) });
+    }
+    doc.destroy(); status('');
+    if (out.length === 1 && window.showSaveFilePicker) {
+      let h; try { h = await showSaveFilePicker({ suggestedName: out[0].name, types: [{ description: fmt.toUpperCase(), accept: { [fmt === 'png' ? 'image/png' : 'image/jpeg']: ['.' + fmt] } }] }); } catch (e) { if (e.name === 'AbortError') return; throw e; }
+      await writeHandle(h, out[0].bytes); toast(h.name + ' 저장했어요'); return;
+    }
+    if (window.showDirectoryPicker) {
+      let dir; try { dir = await showDirectoryPicker({ id: 'pdft-img', mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return; throw e; }
+      for (const o of out) { const h = await dir.getFileHandle(o.name, { create: true }); const w = await h.createWritable(); await w.write(o.bytes); await w.close(); }
+      toast(`${out.length}개 이미지를 '${dir.name}' 폴더에 저장했어요`, 4000);
+    } else for (const o of out) { const url = URL.createObjectURL(new Blob([o.bytes])); const a = document.createElement('a'); a.href = url; a.download = o.name; a.click(); await new Promise(r => setTimeout(r, 300)); }
+  } catch (e) { console.error(e); status(''); ask('이미지로 저장하지 못했어요.\n' + (e.message || e), [['확인', null]]); }
+};
+
+/* 용량 줄이기 */
+const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB';
+let cmpOut = null;
+function openCmpDlg() { cmpOut = null; $('cmpResult').textContent = ''; $('cmpSave').hidden = true; $('cmpGo').disabled = false; $('cmpdlg').showModal(); }
+$('cmpCancel').onclick = () => $('cmpdlg').close();
+$('cmpGo').onclick = async () => {
+  const lv = +document.querySelector('input[name=cmpLv]:checked').value;
+  $('cmpGo').disabled = true; $('cmpResult').textContent = '줄이는 중…';
+  try {
+    const before = await buildPdf(S.pages);
+    const after = lv === 3 ? await rasterPdf(before, 150, 0.6) : await compressImages(before, lv);
+    cmpOut = after;
+    const pct = Math.round((1 - after.length / before.length) * 100);
+    $('cmpResult').textContent = after.length < before.length * 0.97
+      ? `${fmtSize(before.length)} → ${fmtSize(after.length)} (${pct}% 줄었어요)`
+      : `${fmtSize(before.length)} → ${fmtSize(after.length)}: 더 줄일 이미지가 거의 없어요.` + (lv < 3 ? ' "최대"를 써보세요.' : '');
+    $('cmpSave').hidden = !(after.length < before.length * 0.97);
+  } catch (e) { console.error(e); $('cmpResult').textContent = '줄이지 못했어요: ' + (e.message || e); }
+  $('cmpGo').disabled = false;
+};
+$('cmpSave').onclick = async () => { if (!cmpOut) return; $('cmpdlg').close(); try { await saveBytes(cmpOut, S.name + '_압축'); } catch (e) { ask('저장하지 못했어요.\n' + (e.message || e), [['확인', null]]); } };
+// 들어 있는 사진(JPEG)만 해상도·화질을 낮춤 — 글자는 그대로
+async function compressImages(bytes, lv) {
+  const { PDFDocument, PDFName, PDFRawStream, PDFNumber, PDFArray, PDFBool } = PDFLib;
+  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+  const maxPx = lv === 2 ? 1300 : 2000, q = lv === 2 ? 0.5 : 0.7;
+  const N = k => PDFName.of(k);
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream)) continue;
+    const d = obj.dict;
+    if (String(d.get(N('Subtype'))) !== '/Image' || String(d.get(N('ImageMask'))) === 'true') continue;
+    let f = d.get(N('Filter')); if (f instanceof PDFArray) f = f.size() === 1 ? f.get(0) : null;
+    if (String(f) !== '/DCTDecode') continue;
+    try {
+      const raw = obj.contents;
+      const bmp = await createImageBitmap(new Blob([raw], { type: 'image/jpeg' }), { imageOrientation: 'none' });
+      const sc = Math.min(1, maxPx / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * sc)), h = Math.max(1, Math.round(bmp.height * sc));
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+      const nb = new Uint8Array(await (await new Promise(r => cv.toBlob(r, 'image/jpeg', q))).arrayBuffer());
+      if (nb.length >= raw.length * 0.9) continue;
+      const nd = d.clone(doc.context);
+      nd.set(N('Width'), PDFNumber.of(w)); nd.set(N('Height'), PDFNumber.of(h)); nd.set(N('BitsPerComponent'), PDFNumber.of(8));
+      nd.set(N('ColorSpace'), N('DeviceRGB')); nd.set(N('Filter'), N('DCTDecode')); nd.delete(N('Decode')); nd.delete(N('DecodeParms'));
+      doc.context.assign(ref, PDFRawStream.of(nd, nb));
+    } catch (e) { console.warn('이미지 하나 건너뜀', e); }
+  }
+  return doc.save({ useObjectStreams: true });
+}
+// 페이지 전체를 그림으로 다시 만들기 — 가장 작지만 글자 선택·검색이 안 됨
+async function rasterPdf(bytes, dpi, q) {
+  const { PDFDocument } = PDFLib;
+  const src = await pdfjsLib.getDocument({ data: bytes.slice(), ...PDFOPT }).promise; const out = await PDFDocument.create();
+  for (let i = 1; i <= src.numPages; i++) {
+    $('cmpResult').textContent = `줄이는 중… ${i}/${src.numPages}`;
+    const pg = await src.getPage(i); const v1 = pg.getViewport({ scale: 1 }); const vp = pg.getViewport({ scale: dpi / 72 });
+    const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+    const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+    await pg.render({ canvasContext: cx, viewport: vp }).promise;
+    const img = await out.embedJpg(new Uint8Array(await (await new Promise(r => cv.toBlob(r, 'image/jpeg', q))).arrayBuffer()));
+    out.addPage([v1.width, v1.height]).drawImage(img, { x: 0, y: 0, width: v1.width, height: v1.height });
+  }
+  src.destroy();
+  return out.save({ useObjectStreams: true });
+}
+
+/* ---------- 최근 파일 ---------- */
+async function addRecent(h) {
+  try {
+    let list = (await idb('readonly', s => s.get('recent'))) || [];
+    const keep = [];
+    for (const r of list) { try { if (!(await r.h.isSameEntry(h))) keep.push(r); } catch {} }
+    keep.unshift({ h, name: h.name, t: Date.now() });
+    await idb('readwrite', s => s.put(keep.slice(0, 12), 'recent'));
+    renderRecent();
+  } catch (e) { console.warn('최근 파일 저장 실패', e); }
+}
+async function renderRecent() {
+  const box = $('recent'); let list = [];
+  try { list = (await idb('readonly', s => s.get('recent'))) || []; } catch {}
+  box.innerHTML = ''; box.hidden = !list.length; if (!list.length) return;
+  const hd = document.createElement('div'); hd.className = 'rc-hd'; hd.innerHTML = '<span>최근 파일</span>';
+  const clr = document.createElement('button'); clr.textContent = '목록 지우기';
+  clr.onclick = async () => { try { await idb('readwrite', s => s.delete('recent')); } catch {} renderRecent(); };
+  hd.appendChild(clr); box.appendChild(hd);
+  for (const r of list) {
+    const b = document.createElement('button'); b.className = 'rc';
+    const n = document.createElement('span'); n.className = 'rc-n'; n.textContent = r.name;
+    const t = document.createElement('span'); t.className = 'rc-t'; t.textContent = new Date(r.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    b.append(n, t);
+    b.onclick = async () => {
+      try {
+        if ((await r.h.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await r.h.requestPermission({ mode: 'readwrite' })) !== 'granted') return;
+        openFile(await r.h.getFile(), r.h);
+      } catch (e) {
+        toast('파일을 찾을 수 없어요. 옮겨졌거나 지워졌을 수 있어요');
+        try { const l = ((await idb('readonly', s => s.get('recent'))) || []).filter(x => x !== r && x.t !== r.t); await idb('readwrite', s => s.put(l, 'recent')); } catch {}
+        renderRecent();
+      }
+    };
+    box.appendChild(b);
+  }
+}
+renderRecent();
 
 /* ---------- 페이지 나누기 ---------- */
 const SP = { cuts: new Set(), ex: new Set(), names: new Map(), dir: null, thumbs: new Map(), prevKey: null };
@@ -1464,6 +1749,8 @@ $('bZi').onclick = () => rezoom(S.zoom * 1.2); $('bZo').onclick = () => rezoom(S
 $('view').addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); rezoom(S.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); } }, { passive: false });
 
 addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !e.target.closest('dialog, [contenteditable]')) { e.preventDefault(); if (S.pages.length) openFind(); return; }
+  if (e.key === 'F3' && S.find) { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); return; }
   if (e.target.closest('input, [contenteditable], dialog') || $('merge').open) return;
   const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
   if (c && k === 'o') { e.preventDefault(); pickOpen(); }
@@ -1497,11 +1784,12 @@ addEventListener('drop', async e => {
   // 끌어다 놓은 목록은 이 순간에만 읽을 수 있어서, 기다리기(await) 전에 먼저 다 꺼내 둠
   let all = [...e.dataTransfer.files];
   if (!all.length) all = [...e.dataTransfer.items].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
-  const files = all.filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  let files = all.filter(f => isPdf(f) || isImg(f));
   const hp = [...e.dataTransfer.items].filter(i => i.kind === 'file').map(i => i.getAsFileSystemHandle ? i.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null));
-  if (!files.length) { toast(all.length ? 'PDF 파일만 열 수 있어요' : '파일을 읽지 못했어요. 열기 버튼을 써 주세요'); console.warn('drop', e.dataTransfer.types, all.map(f => f.name)); return; }
+  if (!files.length) { toast(all.length ? 'PDF나 이미지 파일만 열 수 있어요' : '파일을 읽지 못했어요. 열기 버튼을 써 주세요'); console.warn('drop', e.dataTransfer.types, all.map(f => f.name)); return; }
   const hs = await Promise.all(hp);
-  const handles = files.map(f => hs.find(h => h && h.kind === 'file' && h.name === f.name) || null);
+  const handles = files.map(f => (isPdf(f) && hs.find(h => h && h.kind === 'file' && h.name === f.name)) || null);
+  if (files.some(isImg)) { status('이미지를 PDF로 바꾸는 중…'); files = await Promise.all(files.map(asPdf)); status(''); }
   if (files.length > 1) { // 여러 개를 끌어다 놓으면 합치기 설정 화면
     if (S.pages.length) {
       const r = await ask(`${files.length}개 파일을 어떻게 할까요?`, [['취소', null], ['지금 문서 뒤에 붙이기', 'add'], ['새로 합치기', 'merge']]);
@@ -1521,6 +1809,7 @@ addEventListener('drop', async e => {
 const MG = { items: [], late: null, mode: 'file', pages: [], seq: 0 };
 const byName = (x, y) => x.localeCompare(y, 'ko', { numeric: true });
 async function mgAdd(files, mark) {
+  files = await Promise.all([...files].map(asPdf));
   for (const f of files) {
     if (MG.items.some(x => x.name === f.name && x.size === f.size && x.mtime === f.lastModified)) continue;
     const it = { id: ++MG.seq, name: f.name, size: f.size, mtime: f.lastModified, mark, bytes: new Uint8Array(await f.arrayBuffer()), pages: '…', thumb: null, doc: null };
@@ -1675,5 +1964,5 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v18'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v19'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
