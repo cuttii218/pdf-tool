@@ -11,14 +11,27 @@ const isSerifName = n => /serif|batang|myeongjo|myungjo|mincho|times|명조|바�
 const LH = 1.2;
 
 const $ = id => document.getElementById(id);
-const S = {
-  sources: [], pages: [], name: '', handle: null, zoom: 1, tool: 'select',
-  sel: new Set(), cur: null, dirty: false, undo: [], redo: [],
-  selAnnot: null, splitLines: new Set(), joinLines: new Set(), lines: new Map(), fontBytes: {}, preview: new Map(),
-};
+// 탭마다 문서 상태를 따로 가짐. 도구 선택·글꼴은 모든 탭이 공유
+const G = { tool: 'select', fontBytes: {} };
+const DOCS = []; let docSeq = 0;
+function newDoc() {
+  const d = {
+    id: ++docSeq, sources: [], pages: [], name: '', handle: null, zoom: 1,
+    sel: new Set(), cur: null, dirty: false, undo: [], redo: [], scroll: 0, overwriteOk: false,
+    selAnnot: null, splitLines: new Set(), joinLines: new Set(), lines: new Map(), preview: new Map(), tc: new Map(),
+    els: new Map(), thumbs: new Map(), fontBytes: G.fontBytes,
+  };
+  Object.defineProperty(d, 'tool', { get: () => G.tool, set: v => { G.tool = v; } });
+  d.box = { pages: document.createElement('div'), thumbs: document.createElement('div') };
+  d.box.pages.className = 'pagesBox'; d.box.thumbs.className = 'thumbsBox';
+  d.box.pages.hidden = d.box.thumbs.hidden = true;
+  $('pages').appendChild(d.box.pages); $('thumbs').appendChild(d.box.thumbs);
+  DOCS.push(d); return d;
+}
+let S = newDoc(); S.box.pages.hidden = S.box.thumbs.hidden = false;
 let uid = 1;
-const els = new Map();   // page id -> {pg, cv, ov, key, task}
-const thumbs = new Map(); // page id -> {el, cv, key}
+let els = S.els;       // page id -> {pg, cv, ov, key, task}
+let thumbs = S.thumbs; // page id -> {el, cv, key}
 
 /* ---------- 작은 도우미 ---------- */
 function toast(msg, ms = 2600) {
@@ -52,6 +65,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function setTitle() {
   document.title = (S.name ? S.name + (S.dirty ? ' *' : '') + ' - ' : '') + 'PDF 도구';
   $('stName').textContent = S.name ? S.name + '.pdf' + (S.dirty ? ' (수정됨)' : '') : '';
+  renderTabs();
 }
 
 /* ---------- 되돌리기 ---------- */
@@ -83,16 +97,13 @@ async function openFile(file, handle) {
   return openDocs([{ bytes: null, file }], file.name.replace(/\.pdf$/i, ''), handle, false);
 }
 async function openDocs(list, name, handle, dirty, order) {
-  if (S.dirty && S.pages.length) {
-    const r = await ask('저장하지 않은 변경이 있어요. 그래도 새 파일을 열까요?', [['취소', null], ['열기', true]]);
-    if (!r) return;
-  }
+  if (S.pages.length) switchDoc(newDoc()); // 이미 문서가 열려 있으면 새 탭으로
   status('여는 중…');
   try {
     const datas = [];
     for (const d of list) datas.push({ bytes: d.bytes || new Uint8Array(await d.file.arrayBuffer()), name: d.name || d.file.name });
     for (const s of S.sources) s.pdf.destroy();
-    S.sources = []; S.lines.clear(); tcCache.clear(); for (const v of S.preview.values()) v.doc.destroy(); S.preview.clear();
+    S.sources = []; S.lines.clear(); S.tc.clear(); for (const v of S.preview.values()) v.doc.destroy(); S.preview.clear();
     const per = [];
     for (const d of datas) per.push(pagesFrom(await loadSource(d.bytes, d.name)));
     S.pages = order ? order.map(([li, pi]) => per[li] && per[li][pi]).filter(Boolean) : per.flat();
@@ -104,6 +115,7 @@ async function openDocs(list, name, handle, dirty, order) {
   } catch (e) {
     console.error(e);
     status('');
+    if (!S.pages.length && DOCS.length > 1) closeDoc(S, true);
     ask(e && e.name === 'PasswordException' ? '암호가 걸린 PDF는 아직 열 수 없어요.' : 'PDF를 열지 못했어요.\n' + (e.message || e), [['확인', null]]);
   }
 }
@@ -129,6 +141,49 @@ async function pickOpen() {
   } else $('fileIn').click();
 }
 
+/* ---------- 탭 ---------- */
+function switchDoc(d) {
+  if (d === S) return;
+  if (S.box) { S.scroll = $('view').scrollTop; S.scrollX = $('view').scrollLeft; S.box.pages.hidden = S.box.thumbs.hidden = true; }
+  S = d; els = d.els; thumbs = d.thumbs;
+  d.box.pages.hidden = d.box.thumbs.hidden = false;
+  $('bZoom').textContent = Math.round(S.zoom * 100) + '%';
+  $('empty').classList.toggle('hide', S.pages.length > 0);
+  refresh(); $('view').scrollTop = S.scroll || 0; $('view').scrollLeft = S.scrollX || 0;
+  for (const p of S.pages) drawOverlay(p);
+  setTitle(); updateCur(); updateButtons();
+}
+async function closeDoc(d, force) {
+  if (!force && d.dirty) {
+    const r = await ask(`'${d.name || '새 문서'}'에 저장하지 않은 변경이 있어요. 닫을까요?`, [['취소', null], ['저장 안 하고 닫기', true]]);
+    if (!r) return;
+  }
+  const i = DOCS.indexOf(d); if (i < 0) return;
+  for (const s of d.sources) { try { s.pdf.destroy(); } catch {} }
+  for (const v of d.preview.values()) { try { v.doc.destroy(); } catch {} }
+  d.box.pages.remove(); d.box.thumbs.remove(); DOCS.splice(i, 1);
+  if (d === S) { S = null; switchDocAfterClose(DOCS[Math.min(i, DOCS.length - 1)] || newDoc()); }
+  renderTabs();
+}
+function switchDocAfterClose(d) { S = { box: null }; switchDoc(d); }
+function renderTabs() {
+  const bar = $('tabs'); bar.innerHTML = '';
+  const show = DOCS.length > 1 || DOCS.some(d => d.pages.length);
+  bar.hidden = !show; if (!show) return;
+  for (const d of DOCS) {
+    const t = document.createElement('div'); t.className = 'tab' + (d === S ? ' on' : '');
+    const n = document.createElement('span'); n.className = 'tn'; n.textContent = (d.dirty ? '• ' : '') + (d.name || '새 문서');
+    t.title = d.name ? d.name + '.pdf' : '새 문서';
+    const x = document.createElement('button'); x.className = 'tx'; x.textContent = '×'; x.title = '탭 닫기';
+    x.onclick = e => { e.stopPropagation(); closeDoc(d); };
+    t.onclick = () => switchDoc(d);
+    t.onauxclick = e => { if (e.button === 1) { e.preventDefault(); closeDoc(d); } };
+    t.append(n, x); bar.appendChild(t);
+  }
+  const plus = document.createElement('button'); plus.className = 'tplus'; plus.textContent = '+'; plus.title = '파일 열기';
+  plus.onclick = () => pickOpen(); bar.appendChild(plus);
+}
+
 /* ---------- 화면 그리기 ---------- */
 const io = new IntersectionObserver(ents => {
   for (const en of ents) if (en.isIntersecting) drawPage(+en.target.dataset.id);
@@ -138,7 +193,7 @@ const tio = new IntersectionObserver(ents => {
 }, { root: $('side'), rootMargin: '400px 0px' });
 
 function refresh() {
-  const box = $('pages'), tb = $('thumbs');
+  const box = S.box.pages, tb = S.box.thumbs;
   const ids = new Set(S.pages.map(p => p.id));
   for (const [id, e] of els) if (!ids.has(id)) { io.unobserve(e.pg); e.pg.remove(); els.delete(id); }
   for (const [id, t] of thumbs) if (!ids.has(id)) { tio.unobserve(t.el); t.el.remove(); thumbs.delete(id); }
@@ -191,8 +246,7 @@ async function drawPage(id) {
   e.pg.replaceChild(cv, e.cv); e.cv = cv; e.task = null;
 }
 /* 글자 선택·복사: 글자가 있는 PDF는 pdf.js 텍스트 레이어, 스캔본은 OCR 결과로 레이어 */
-const tcCache = new Map();
-async function textOf(p) { const k = p.src + ':' + p.idx; if (!tcCache.has(k)) tcCache.set(k, proxy(p).getTextContent()); return tcCache.get(k); }
+async function textOf(p) { const k = p.src + ':' + p.idx; if (!S.tc.has(k)) S.tc.set(k, proxy(p).getTextContent()); return S.tc.get(k); }
 async function buildTextLayer(p, e, sc) {
   const key = sc + '|' + absRot(p) + '|' + p.src + ':' + p.idx + '|' + (S.lines.has(lineKey(p) + '#ocr') || S.lines.has(lineKey(p)) ? 'L' : '');
   if (e.tlKey === key) return; e.tlKey = key;
@@ -330,7 +384,7 @@ $('thumbs').addEventListener('dragover', ev => {
   let at = list.length;
   for (let i = 0; i < list.length; i++) { const r = list[i].getBoundingClientRect(); if (ev.clientY < r.top + r.height / 2) { at = i; break; } }
   dropAt = at; const ref = S.pages[at] ? thumbs.get(S.pages[at].id).el : null;
-  $('thumbs').insertBefore(mark, ref);
+  S.box.thumbs.insertBefore(mark, ref);
 });
 $('thumbs').addEventListener('drop', ev => {
   if (!dragIds) return; ev.preventDefault(); ev.stopPropagation(); mark.remove();
@@ -1163,13 +1217,12 @@ function download(bytes, name) {
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
-let overwriteOk = false;
 async function save() {
   if (!S.pages.length) return;
   if (!S.handle) return saveAs();
-  if (!overwriteOk) {
+  if (!S.overwriteOk) {
     const r = await ask(`원본 파일(${S.name}.pdf)에 덮어쓸까요?`, [['취소', null], ['다른 이름으로', 'as'], ['덮어쓰기', true]]);
-    if (r === 'as') return saveAs(); if (!r) return; overwriteOk = true;
+    if (r === 'as') return saveAs(); if (!r) return; S.overwriteOk = true;
   }
   try {
     status('저장 중…'); const bytes = await buildPdf(S.pages);
@@ -1184,7 +1237,7 @@ async function saveAs(list = S.pages, name = S.name, isMain = true) {
       try { h = await showSaveFilePicker({ suggestedName: name + '.pdf', types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] }); }
       catch (e) { if (e.name === 'AbortError') return; throw e; }
       await writeHandle(h, bytes);
-      if (isMain) { S.handle = h; S.name = h.name.replace(/\.pdf$/i, ''); S.dirty = false; overwriteOk = true; setTitle(); }
+      if (isMain) { S.handle = h; S.name = h.name.replace(/\.pdf$/i, ''); S.dirty = false; S.overwriteOk = true; setTitle(); }
       toast(h.name + ' 저장했어요');
     } else { download(bytes, name + '.pdf'); if (isMain) { S.dirty = false; setTitle(); } }
   } catch (e) { console.error(e); ask('저장하지 못했어요.\n' + (e.message || e), [['확인', null]]); } finally { status(''); }
@@ -1419,6 +1472,11 @@ addEventListener('keydown', e => {
   else if (c && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (c && k === 'y') { e.preventDefault(); redo(); }
   else if (c && k === 'd') { e.preventDefault(); openSplit(); }
+  else if (c && (k === 'tab' || k === 'pagedown' || k === 'pageup') && DOCS.length > 1) {
+    e.preventDefault(); const back = e.shiftKey || k === 'pageup'; const i = DOCS.indexOf(S);
+    switchDoc(DOCS[(i + (back ? -1 : 1) + DOCS.length) % DOCS.length]);
+  }
+  else if (c && k === 'f4') { e.preventDefault(); closeDoc(S); }
   else if (c && k === 'a' && document.activeElement === document.body) { e.preventDefault(); S.sel = new Set(S.pages.map(p => p.id)); refresh(); }
   else if (k === 'delete' || k === 'backspace') { if (!deleteAnnot() && k === 'delete' && S.sel.size) delPages(); }
   else if (k === 'escape') { if (S.selAnnot != null) selectAnnot(null); else if (S.tool !== 'select') setTool('select'); }
@@ -1427,7 +1485,7 @@ addEventListener('keydown', e => {
     if (k === 'pagedown' || k === 'pageup') return;
   }
 });
-addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', e => { if (DOCS.some(d => d.dirty)) { e.preventDefault(); e.returnValue = ''; } });
 
 let dragDepth = 0;
 addEventListener('dragenter', e => { if (e.dataTransfer.types.includes('Files')) { dragDepth++; document.body.classList.add('dragover'); } });
@@ -1453,7 +1511,7 @@ addEventListener('drop', async e => {
     mgOpen(files.sort((x, y) => byName(x.name, y.name))); return;
   }
   if (!S.pages.length) { await openFile(files[0], handles[0]); return; }
-  const r = await ask(`${files.length}개 파일을 어떻게 할까요?`, [['취소', null], ['새로 열기', 'open'], ['뒤에 붙이기', 'add']]);
+  const r = await ask(`${files.length}개 파일을 어떻게 할까요?`, [['취소', null], ['새 탭으로 열기', 'open'], ['지금 문서 뒤에 붙이기', 'add']]);
   if (r === 'open') openFile(files[0], handles[0]);
   else if (r === 'add') appendFiles(files, afterSel());
 });
@@ -1603,9 +1661,7 @@ if ('launchQueue' in window) {
     const hs = burst; burst = []; timer = null;
     const files = (await Promise.all(hs.map(h => h.getFile()))).sort((x, y) => byName(x.name, y.name));
     if ($('merge').open) { await mgAdd(files, '추가됨'); return; }
-    const late = last && Date.now() - last.t < 15000 && S.pages.length && S.undo.length === last.undoLen && !S.dirty;
-    if (late) { await mgOpen([last.file], { late: true }); await mgAdd(files, '새로 들어옴'); last = null; return; }
-    if (files.length === 1) {
+    if (files.length === 1) { // 하나씩 열면 새 탭으로
       await openFile(files[0], hs.find(h => h.name === files[0].name) || null);
       last = { t: Date.now(), undoLen: S.undo.length, file: files[0] };
     } else { await mgOpen(files); last = null; }
@@ -1619,5 +1675,5 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v17'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
-window.__pdft = { mgOpen, S, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
+const APP_VER = 'v18'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
