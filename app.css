@@ -147,3 +147,21 @@ dialog::backdrop{background:#0006}
 .mgp.ex{border-color:#bbb!important;background:repeating-linear-gradient(45deg,#f3f3f3,#f3f3f3 6px,#e6e6e6 6px,#e6e6e6 12px)}
 .mgp.ex canvas{opacity:.3}.mgp.ex .mgp-lb{color:#888!important;text-decoration:line-through}
 .mgp.over{box-shadow:0 0 0 3px #2563eb66}.mgp.dragging{opacity:.4}
+
+/* 글자 선택 레이어 (pdf.js) */
+.textLayer{position:absolute;text-align:initial;inset:0;overflow:clip;opacity:1;line-height:1;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;caret-color:CanvasText;z-index:0}
+.textLayer :is(span,br){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}
+.textLayer > :not(.markedContent),.textLayer .markedContent span:not(.markedContent){z-index:1}
+.textLayer span.markedContent{top:0;height:0}
+.textLayer ::selection{background:rgba(0,90,255,.28)}
+.textLayer br::selection{background:transparent}
+.textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:0;cursor:default;user-select:none}
+.textLayer.selecting .endOfContent{top:0}
+.textLayer.ocr span{line-height:1}
+[data-main-rotation="90"]{transform:rotate(90deg) translateY(-100%)}
+[data-main-rotation="180"]{transform:rotate(180deg) translate(-100%,-100%)}
+[data-main-rotation="270"]{transform:rotate(270deg) translateX(-100%)}
+.tool-select .ov{pointer-events:none}.tool-select .ov .an{pointer-events:auto}
+#view:not(.tool-select) .textLayer{pointer-events:none}
+.ocrbtn{position:absolute;right:10px;top:10px;z-index:4;font-size:12.5px;padding:5px 10px;background:#1f2a44e6;color:#fff;border:0;border-radius:14px}
+#view:not(.tool-select) .ocrbtn{display:none}

@@ -92,7 +92,7 @@ async function openDocs(list, name, handle, dirty, order) {
     const datas = [];
     for (const d of list) datas.push({ bytes: d.bytes || new Uint8Array(await d.file.arrayBuffer()), name: d.name || d.file.name });
     for (const s of S.sources) s.pdf.destroy();
-    S.sources = []; S.lines.clear(); for (const v of S.preview.values()) v.doc.destroy(); S.preview.clear();
+    S.sources = []; S.lines.clear(); tcCache.clear(); for (const v of S.preview.values()) v.doc.destroy(); S.preview.clear();
     const per = [];
     for (const d of datas) per.push(pagesFrom(await loadSource(d.bytes, d.name)));
     S.pages = order ? order.map(([li, pi]) => per[li] && per[li][pi]).filter(Boolean) : per.flat();
@@ -178,6 +178,7 @@ async function drawPage(id) {
   const pv = S.preview.get(id), usePv = pv && pv.key === annKey(p);
   const sc = scale(), key = sc + '|' + absRot(p) + '|' + p.src + ':' + p.idx + (usePv ? '|pv' + pv.n : '');
   if (e.key === key) return; e.key = key;
+  buildTextLayer(p, e, sc);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const pr = usePv ? pv.proxy : proxy(p);
   const vp = pr.getViewport({ scale: sc * dpr, rotation: absRot(p) });
@@ -188,6 +189,47 @@ async function drawPage(id) {
   try { await task.promise; } catch (err) { if (err?.name !== 'RenderingCancelledException') console.error(err); return; }
   if (e.key !== key) return;
   e.pg.replaceChild(cv, e.cv); e.cv = cv; e.task = null;
+}
+/* 글자 선택·복사: 글자가 있는 PDF는 pdf.js 텍스트 레이어, 스캔본은 OCR 결과로 레이어 */
+const tcCache = new Map();
+async function textOf(p) { const k = p.src + ':' + p.idx; if (!tcCache.has(k)) tcCache.set(k, proxy(p).getTextContent()); return tcCache.get(k); }
+async function buildTextLayer(p, e, sc) {
+  const key = sc + '|' + absRot(p) + '|' + p.src + ':' + p.idx + '|' + (S.lines.has(lineKey(p) + '#ocr') || S.lines.has(lineKey(p)) ? 'L' : '');
+  if (e.tlKey === key) return; e.tlKey = key;
+  e.tl?.remove(); e.ocrBtn?.remove(); e.ocrBtn = null;
+  const div = document.createElement('div'); div.className = 'textLayer';
+  e.pg.insertBefore(div, e.ov); e.tl = div; e.pg.style.setProperty('--scale-factor', sc);
+  try {
+    const tc = await textOf(p); if (e.tlKey !== key) return;
+    if (tc.items.some(i => i.str && i.str.trim())) {
+      const vp = proxy(p).getViewport({ scale: sc, rotation: absRot(p) });
+      await new pdfjsLib.TextLayer({ textContentSource: tc, container: div, viewport: vp }).render();
+      return;
+    }
+    // 스캔본: 이미 인식한 결과가 있으면 그걸로, 없으면 '글자 인식' 버튼
+    const ls = S.lines.get(lineKey(p) + '#ocr') || S.lines.get(lineKey(p));
+    if (ls && ls.length) { ocrLayer(p, div, sc, ls); return; }
+    const b = document.createElement('button'); b.className = 'ocrbtn'; b.textContent = '글자 인식해서 복사하기';
+    b.title = '스캔본이라 글자를 바로 선택할 수 없어요. 누르면 글자를 인식해요(OCR).';
+    b.onclick = async ev => { ev.stopPropagation(); b.disabled = true; b.textContent = '인식 중…'; try { await getLines(p); } catch {} e.tlKey = ''; buildTextLayer(p, e, scale()); };
+    e.pg.appendChild(b); e.ocrBtn = b;
+  } catch (err) { console.warn('텍스트 레이어 실패', err); }
+}
+function ocrLayer(p, div, sc, ls) {
+  div.classList.add('ocr');
+  const vp = vpOf(p, sc);
+  const c = document.createElement('canvas').getContext('2d');
+  for (const l of ls) {
+    for (const w of [l]) {
+      const r = normRect(vp.convertToViewportRectangle(w.cover)); const h = r[3] - r[1], wd = r[2] - r[0];
+      if (h < 2 || wd < 2) continue;
+      const sp = document.createElement('span'); sp.textContent = w.text + ' ';
+      const fs = h * 0.85; c.font = `${fs}px sans-serif`; const mw = c.measureText(w.text).width || 1;
+      Object.assign(sp.style, { left: r[0] + 'px', top: r[1] + 'px', fontSize: fs + 'px', fontFamily: 'sans-serif', transform: `scaleX(${wd / mw})` });
+      div.appendChild(sp);
+    }
+    div.appendChild(document.createElement('br'));
+  }
 }
 /* 고친 페이지는 실제 저장될 모습으로 다시 그려서 보여줌 */
 const annKey = p => JSON.stringify(p.annots);
@@ -643,6 +685,7 @@ function drawHints(p) {
 async function loadHints(p, force) {
   try { await getLines(p, force); } catch (err) { console.error(err); toast('글자를 인식하지 못했어요'); return; }
   const cur = pageOf(p.id); if (cur && S.tool === 'edit') drawOverlay(cur);
+  const ee = cur && els.get(cur.id); if (ee) { ee.tlKey = ''; buildTextLayer(cur, ee, scale()); }
 }
 function useLine(pid, l) {
   const p = pageOf(pid); if (!p) return;
@@ -1576,5 +1619,5 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v16'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v17'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, S, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
