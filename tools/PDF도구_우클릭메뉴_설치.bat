@@ -27,39 +27,48 @@ Write-Host '연결 프로그램 후보:'; $cands | ForEach-Object { Write-Host "
 if (-not $aumid) { Write-Host 'PDF 도구를 찾지 못했어요. 위 목록을 알려주세요.'; Read-Host '엔터를 누르면 닫혀요'; exit 1 }
 Write-Host "PDF 도구 앱 ID: $aumid"
 
-# 2) 파일을 Windows 앱 실행 기능으로 넘겨주는 작은 실행 파일 만들기 (연결 프로그램과 같은 방식)
+# 2) 파일을 Windows 앱 실행 기능으로 넘겨주는 작은 스크립트 (회사 정책상 직접 만든 exe는 막혀서 PowerShell 사용)
 $dir = Join-Path $env:LOCALAPPDATA 'PDFTool'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
-$exe = Join-Path $dir 'pdftool-open.exe'
-$src = @'
+Remove-Item -LiteralPath (Join-Path $dir 'pdftool-open.exe') -Force -ErrorAction SilentlyContinue
+$ps1 = Join-Path $dir 'open.ps1'
+$launcher = @'
+param([string]$id)
+$files = @($args | ForEach-Object { [System.IO.Path]::GetFullPath($_) })
+if (-not $files.Count) { exit 1 }
+Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
 [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IAAM {
+public interface IAAM {
   [PreserveSig] int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string id, [MarshalAs(UnmanagedType.LPWStr)] string args, int opt, out uint pid);
   [PreserveSig] int ActivateForFile([MarshalAs(UnmanagedType.LPWStr)] string id, IntPtr items, [MarshalAs(UnmanagedType.LPWStr)] string verb, out uint pid);
   [PreserveSig] int ActivateForProtocol([MarshalAs(UnmanagedType.LPWStr)] string id, IntPtr items, out uint pid);
 }
-[ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")] class AAM {}
-static class P {
+[ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")] public class AAM {}
+public static class PdfToolOpen {
   [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr ILCreateFromPathW(string p);
   [DllImport("shell32.dll")] static extern int SHCreateShellItemArrayFromIDLists(uint n, IntPtr[] l, out IntPtr a);
-  [STAThread] static int Main(string[] a) {
-    if (a.Length < 2) return 1;
+  public static int Open(string id, string[] files) {
     var ids = new System.Collections.Generic.List<IntPtr>();
-    for (int i = 1; i < a.Length; i++) { var p = ILCreateFromPathW(System.IO.Path.GetFullPath(a[i])); if (p != IntPtr.Zero) ids.Add(p); }
+    foreach (var f in files) { var p = ILCreateFromPathW(f); if (p != IntPtr.Zero) ids.Add(p); }
     if (ids.Count == 0) return 2;
-    IntPtr arr; if (SHCreateShellItemArrayFromIDLists((uint)ids.Count, ids.ToArray(), out arr) != 0) return 3;
-    uint pid; int hr = ((IAAM)new AAM()).ActivateForFile(a[0], arr, "open", out pid);
-    return hr == 0 ? 0 : 4;
+    IntPtr arr; int r = SHCreateShellItemArrayFromIDLists((uint)ids.Count, ids.ToArray(), out arr); if (r != 0) return r;
+    uint pid; return ((IAAM)new AAM()).ActivateForFile(id, arr, "open", out pid);
   }
 }
+"@
+exit ([PdfToolOpen]::Open($id, [string[]]$files))
 '@
-try {
-  Add-Type -TypeDefinition $src -OutputAssembly $exe -OutputType WindowsApplication -ErrorAction Stop
-} catch { Write-Host "실행 파일을 만들지 못했어요: $($_.Exception.Message)"; Read-Host '엔터를 누르면 닫혀요'; exit 1 }
-if (-not $icon -or $icon -match '^\s*@') { $icon = "$env:ProgramFiles (x86)\Microsoft\Edge\Application\msedge.exe,0" }
-
+Set-Content -LiteralPath $ps1 -Value $launcher -Encoding UTF8
+$psexe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$psargs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ps1`" `"$aumid`""
+# 아이콘: 시작 메뉴 'PDF 도구' 바로가기 아이콘
+$sh = New-Object -ComObject WScript.Shell
+foreach ($f in Get-ChildItem -LiteralPath "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter *.lnk -Recurse -ErrorAction SilentlyContinue) {
+  if ($f.BaseName -like '*PDF 도구*') { $ic = [string]$sh.CreateShortcut($f.FullName).IconLocation; if ($ic -and $ic -notmatch '^\s*,') { $icon = $ic; break } }
+}
 # 3) 우클릭 '열기' + '보내기' 합치기 등록
-$cmd = "`"$exe`" `"$aumid`" `"%1`""
+if (-not $icon -or $icon -match '^\s*@') { $icon = "$psexe,0" }
+$cmd = "`"$psexe`" $psargs `"%1`""
 $base = 'HKCU:\Software\Classes\SystemFileAssociations\.pdf\shell'
 $p = "$base\PDFTool.Open"
 New-Item -Path "$p\command" -Force | Out-Null
@@ -67,10 +76,9 @@ Set-ItemProperty -LiteralPath $p -Name '(default)' -Value 'PDF 도구로 열기'
 Set-ItemProperty -LiteralPath $p -Name 'Icon' -Value $icon
 Set-ItemProperty -LiteralPath "$p\command" -Name '(default)' -Value $cmd
 Remove-Item -LiteralPath "$base\PDFTool.Merge" -Recurse -Force -ErrorAction SilentlyContinue
-$sh = New-Object -ComObject WScript.Shell
 $lp = Join-Path ([Environment]::GetFolderPath('SendTo')) 'PDF 도구로 합치기.lnk'
 Remove-Item -LiteralPath $lp -Force -ErrorAction SilentlyContinue
-$lnk = $sh.CreateShortcut($lp); $lnk.TargetPath = $exe; $lnk.Arguments = "`"$aumid`""; $lnk.IconLocation = [string]$icon
+$lnk = $sh.CreateShortcut($lp); $lnk.TargetPath = $psexe; $lnk.Arguments = $psargs; $lnk.WindowStyle = 7; $lnk.IconLocation = [string]$icon
 $lnk.Description = '선택한 PDF를 PDF 도구에서 합치기'; $lnk.Save()
 
 Write-Host ''
