@@ -965,9 +965,17 @@ const hintObs = new IntersectionObserver(ents => {
   for (const en of ents) if (en.isIntersecting) { const p = pageOf(+en.target.dataset.id); if (p) drawOverlay(p); }
 }, { root: $('view'), rootMargin: '200px 0px' });
 
+// 세그먼트 선택 표시를 고른 버튼 뒤로 미끄러지듯 옮김
+function moveInd(bar) {
+  const ind = bar.querySelector('.ind'), on = bar.querySelector('button.on'); if (!ind || !on) return;
+  ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translateX(${on.offsetLeft}px)`;
+  if (!ind.classList.contains('ready')) requestAnimationFrame(() => ind.classList.add('ready'));
+}
+addEventListener('resize', () => moveInd($('tools')));
 function setTool(t) {
   S.tool = t;
   document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  moveInd($('tools'));
   $('view').className = 'tool-' + t;
   $('textOpts').classList.toggle('act', t === 'text' || t === 'edit');
   for (const p of S.pages) { drawOverlay(p); const e = els.get(p.id); if (e) t === 'edit' ? hintObs.observe(e.pg) : hintObs.unobserve(e.pg); }
@@ -1486,8 +1494,26 @@ async function printImages() {
 }
 
 /* ---------- 도구 메뉴 ---------- */
-$('bTools').onclick = e => { e.stopPropagation(); $('toolsMenu').hidden = !$('toolsMenu').hidden; };
-addEventListener('click', () => { $('toolsMenu').hidden = true; });
+function closeMenus() { $('toolsMenu').hidden = true; $('thMenu').hidden = true; $('bTools').classList.remove('open'); }
+$('bTools').onclick = e => { e.stopPropagation(); const open = $('toolsMenu').hidden; closeMenus(); $('toolsMenu').hidden = !open; $('bTools').classList.toggle('open', open); };
+addEventListener('click', closeMenus);
+addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(); });
+$('bAdd2').onclick = () => $('fileAdd').click();
+// 썸네일 오른쪽 클릭 메뉴
+$('thumbs').addEventListener('contextmenu', e => {
+  const th = e.target.closest('.th'); if (!th) return;
+  e.preventDefault(); closeMenus();
+  const id = +th.dataset.id;
+  if (!S.sel.has(id)) { S.sel = new Set([id]); for (const [i, t] of thumbs) t.el.classList.toggle('sel', S.sel.has(i)); }
+  const m = $('thMenu'); m.hidden = false;
+  m.style.left = Math.min(e.clientX, innerWidth - m.offsetWidth - 8) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - m.offsetHeight - 8) + 'px';
+});
+$('thMenu').addEventListener('click', e => {
+  const a = e.target.closest('button')?.dataset.a; if (!a) return;
+  if (a === 'rl') rotate(-90); else if (a === 'rr') rotate(90); else if (a === 'del') delPages();
+  else if (a === 'ext') extract(); else if (a === 'img') { openImgDlg(); $('imgSel').checked = true; }
+});
 $('mImg').onclick = () => { if (S.pages.length) openImgDlg(); };
 $('mCmp').onclick = () => { if (S.pages.length) openCmpDlg(); };
 $('mImgPdf').onclick = () => $('fileImgs').click();
@@ -2049,5 +2075,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v23'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v24'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
+requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
