@@ -630,6 +630,11 @@ function drawOverlay(p) {
       const d = div('an ' + a.type + gh, r[0], r[1], r[2] - r[0], r[3] - r[1]); d.dataset.aid = a.id; if (a.color) d.style.setProperty('--hc', a.color);
       if (S.selAnnot === a.id) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
       ov.appendChild(d);
+    } else if (a.type === 'erase') {
+      const r = normRect(vp.convertToViewportRectangle(a.rect));
+      const d = div('an erase' + (fresh ? ' ghost' : ''), r[0], r[1], r[2] - r[0], r[3] - r[1]); d.dataset.aid = a.id; d.dataset.mode = a.mode;
+      if (S.selAnnot === a.id) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
+      ov.appendChild(d);
     } else if (a.type === 'img') {
       if (!fresh) { const o = normRect(vp.convertToViewportRectangle(a.orig)); ov.appendChild(div('an cover', o[0], o[1], o[2] - o[0], o[3] - o[1])); }
       if (a.del) continue;
@@ -662,6 +667,37 @@ function drawOverlay(p) {
   if (S.tool === 'edit') drawHints(p);
   if (S.find) drawFind(p);
 }
+/* ---------- 진짜 지우개 ---------- */
+const ER = { mode: lsGet('erase', 'text') }; // text: 글자만, all: 전부, box: 흰 상자
+function syncErUi() {
+  $('erMode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === ER.mode)); moveInd($('erMode'));
+  $('erTip').textContent = { text: '표 선·칸 색은 두고 글자만 지워요', all: '글자·선·그림까지 그 자리를 비워요', box: '흰 상자로 덮어요 (스캔본용)' }[ER.mode];
+}
+$('erMode').onclick = e => { const b = e.target.closest('button'); if (!b) return; ER.mode = b.dataset.v; lsSet('erase', ER.mode); syncErUi(); };
+async function eraseArea(p, r, vr) {
+  // 이 자리에 있던 내가 넣은 것들도 같이 정리 (고친 글자는 빈 글자로, 넣은 것은 삭제)
+  const ov = els.get(p.id).ov, inside = el => { const b = el.getBoundingClientRect(), o = ov.getBoundingClientRect(); const cx = (b.left + b.right) / 2 - o.left, cy = (b.top + b.bottom) / 2 - o.top; return cx >= vr[0] && cx <= vr[2] && cy >= vr[1] && cy <= vr[3]; };
+  const hitIds = new Set([...ov.querySelectorAll('.an[data-aid]:not(.erase):not(.cover)')].filter(inside).map(el => +el.dataset.aid));
+  const a = { id: uid++, type: 'erase', rect: r, mode: ER.mode };
+  change(() => {
+    p.annots = p.annots.filter(x => {
+      if (!hitIds.has(x.id)) return true;
+      if (x.type === 'text' && x.lineKey) { x.text = ''; x.ax = x.ax0 ?? x.ax; x.ay = x.ay0 ?? x.ay; return true; }
+      if (x.type === 'img') { x.del = true; return true; }
+      return false;
+    });
+    p.annots.push(a);
+  });
+  S.selAnnot = null; drawOverlay(p);
+  if (ER.mode === 'text') { // 지울 글자가 없으면 알려 줌 (스캔본 등)
+    try {
+      const tc = await textOf(p);
+      const any = tc.items.some(it => { if (!it.str || !it.str.trim()) return false; const [, , , d, e, f] = it.transform; const cy = f + Math.abs(d) * 0.35; return e + it.width > r[0] && e < r[2] && cy >= r[1] && cy <= r[3]; });
+      if (!any && !hitIds.size) toast('이 자리엔 지울 글자가 없어요. 선이나 그림까지 지우려면 위에서 \'전부\'를 고르세요.', 5000);
+    } catch {}
+  }
+}
+
 /* ---------- 원래 문서의 그림 옮기기 ---------- */
 const IMGBMP = new Map(); let bmpSeq = 0;
 async function pageImages(p) {
@@ -796,7 +832,8 @@ function bindOverlay(ov, pid) {
     const rect = ov.getBoundingClientRect();
     const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
     const sc = scale(), vp = vpOf(p, sc);
-    const hit = ev.target.closest('.an[data-aid]');
+    let hit = ev.target.closest('.an[data-aid]');
+    if (hit && S.tool === 'white' && !hit.matches('.erase, .box') && !ev.target.classList.contains('xb')) hit = null; // 지우개는 위에 있는 것도 지움
     const ih = !hit && ev.target.closest('.imghit');
     if (ih) { // 원래 문서의 그림: 고르기 → 끌면 옮기기, 모서리는 크기, ×는 지우기
       ev.preventDefault();
@@ -856,7 +893,8 @@ function bindOverlay(ov, pid) {
       addEventListener('pointermove', move); addEventListener('pointerup', up);
     } else if (S.tool === 'white' || S.tool === 'hl') {
       ev.preventDefault();
-      const tmp = div('an ' + (S.tool === 'white' ? 'box' : 'hl'), x, y, 0, 0); tmp.style.outline = '1px dashed #2563eb'; if (S.tool === 'hl') tmp.style.setProperty('--hc', HL.color); ov.appendChild(tmp);
+      const er = S.tool === 'white' && ER.mode !== 'box';
+      const tmp = div('an ' + (er ? 'erase drawing' : S.tool === 'white' ? 'box' : 'hl'), x, y, 0, 0); if (!er) tmp.style.outline = '1px dashed #2563eb'; if (S.tool === 'hl') tmp.style.setProperty('--hc', HL.color); ov.appendChild(tmp);
       const move = e2 => {
         const x2 = e2.clientX - rect.left, y2 = e2.clientY - rect.top;
         Object.assign(tmp.style, { left: Math.min(x, x2) + 'px', top: Math.min(y, y2) + 'px', width: Math.abs(x2 - x) + 'px', height: Math.abs(y2 - y) + 'px' });
@@ -866,6 +904,7 @@ function bindOverlay(ov, pid) {
         const x2 = e2.clientX - rect.left, y2 = e2.clientY - rect.top;
         if (Math.abs(x2 - x) < 3 || Math.abs(y2 - y) < 3) return;
         const r = normRect([...vp.convertToPdfPoint(x, y), ...vp.convertToPdfPoint(x2, y2)]);
+        if (er) { eraseArea(p, r, [Math.min(x, x2), Math.min(y, y2), Math.max(x, x2), Math.max(y, y2)]); return; }
         const a = { id: uid++, type: S.tool === 'white' ? 'box' : 'hl', rect: r }; if (a.type === 'hl') a.color = HL.color;
         change(() => p.annots.push(a)); selectAnnot(a.id);
       };
@@ -1212,6 +1251,7 @@ function setTool(t) {
   $('view').className = 'tool-' + t;
   $('textOpts').classList.toggle('act', t === 'text' || t === 'edit');
   $('hlOpts').classList.toggle('act', t === 'hl'); if (t === 'hl') requestAnimationFrame(syncHlUi);
+  $('erOpts').classList.toggle('act', t === 'white'); if (t === 'white') requestAnimationFrame(syncErUi);
   for (const p of S.pages) { drawOverlay(p); const e = els.get(p.id); if (e) t === 'edit' ? hintObs.observe(e.pg) : hintObs.unobserve(e.pg); }
   if (t === 'edit') localFontList();
   if (t === 'edit') toast('점선 상자를 누르면 고치고, 끌면 옮겨요. 오른쪽 클릭하면 단어별로 나눠요.', 4000);
@@ -1478,7 +1518,8 @@ function stripText(pg, covers, doc, imgs = []) {
     const owner = gl.map(g => {
       if (!(g.adv > 0)) return null;
       const mid = ux0 + (g.x0 + g.x1) / 2 * sx;
-      return covers.find(c => uy0 >= c.rect[1] && uy0 <= c.rect[3] && mid >= c.rect[0] && mid <= c.rect[2]) || null;
+      const ym = uy0 + 0.35 * gs.fs * Math.hypot(M[2], M[3]);
+      return covers.find(c => (c.erase ? ym : uy0) >= c.rect[1] && (c.erase ? ym : uy0) <= c.rect[3] && mid >= c.rect[0] && mid <= c.rect[2]) || null;
     });
     if (!owner.some(Boolean)) return;
     const m = { span, prefix, items, gl, owner, k, fi: gs.fi, fname: gs.fname, fs: gs.fs, th: gs.th, tc: gs.tc, tw: gs.tw, M, fill: gs.fill };
@@ -1648,10 +1689,25 @@ async function buildPdf(list) {
     const pg = copied[i]; out.addPage(pg); pg.setRotation(degrees(absRot(p)));
     if (!p.annots.length) return;
     const edits = p.annots.filter(a => a.type === 'text' && a.kind === 'pdf' && a.cover && (a.text !== a.orig || movedOf(a)));
-    const imgs = p.annots.filter(a => a.type === 'img');
+    const imgs = p.annots.filter(a => a.type === 'img'), ers = p.annots.filter(a => a.type === 'erase');
     let removed = new Map();
-    if (edits.length || imgs.length) { try { removed = stripText(pg, edits.map(a => ({ id: a.id, rect: normRect(a.cover), text: a.text, move: movedOf(a), keepFont: (a.color || '#000000').toLowerCase() === '#000000' && !a.ownFont })), out, imgs) || new Map(); } catch (e) { console.warn('원래 글자 지우기 실패, 덮기로 처리', e); } }
+    if (edits.length || imgs.length || ers.length) {
+      const covers = edits.map(a => ({ id: a.id, rect: normRect(a.cover), text: a.text, move: movedOf(a), keepFont: (a.color || '#000000').toLowerCase() === '#000000' && !a.ownFont }));
+      for (const a of ers) covers.push({ id: a.id, rect: normRect(a.rect), text: '', erase: true, keepFont: false });
+      try { removed = stripText(pg, covers, out, imgs) || new Map(); } catch (e) { console.warn('원래 글자 지우기 실패, 덮기로 처리', e); }
+    }
     pg.translateContent(0, 0); // 원래 내용을 q/Q로 감싸서 좌표가 틀어지지 않게
+    const allEr = ers.filter(a => a.mode === 'all');
+    if (allEr.length) { // '전부' 지우개: 원래 내용을 그 자리만 빼고 보이게 잘라냄 (선·그림·배경색까지)
+      const { PDFName, PDFArray } = PDFLib, ctx = out.context;
+      const big = '-20000 -20000 40000 40000 re ';
+      const pre = 'q ' + allEr.map(a => { const [x0, y0, x1, y1] = normRect(a.rect); return big + `${x0} ${y0} ${x1 - x0} ${y1 - y0} re W* n`; }).join(' ') + '\n';
+      const cur = pg.node.get(PDFName.of('Contents')), arr = PDFArray.withContext(ctx);
+      arr.push(ctx.register(ctx.flateStream(enc1(pre))));
+      const old = cur && ctx.lookup(cur); if (old instanceof PDFArray) old.asArray().forEach(x => arr.push(x)); else if (cur) arr.push(cur);
+      arr.push(ctx.register(ctx.flateStream(enc1('\nQ'))));
+      pg.node.set(PDFName.of('Contents'), arr);
+    }
     if (removed.extra && removed.extra.length) pg.node.addContentStream(out.context.register(out.context.flateStream(enc1(removed.extra.join('\n')))));
     for (const a of p.annots) {
       if (a.type === 'box' || a.type === 'hl') {
@@ -2361,6 +2417,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v26'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v27'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));

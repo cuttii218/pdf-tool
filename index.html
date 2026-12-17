@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#1f2a44">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=26">
+<link rel="stylesheet" href="app.css?v=27">
 </head>
 <body>
 <header id="top">
@@ -36,7 +36,7 @@
     <button data-tool="select" class="on" title="선택 · 글자 복사 (V)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5l9 4.2-3.9 1.2-1.6 3.8z"/><path d="M8.6 7.9l3.6 3.6"/></svg><span class="lb">선택</span></button>
     <button data-tool="text" title="글자 넣기 (T)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4V3h10v1M8 3v10M6 13h4"/></svg><span class="lb">글자 넣기</span></button>
     <button data-tool="edit" title="기존 글자 고치기 — 스캔본은 OCR로 인식 (E)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.8l2.7 2.7-7.4 7.4H3.1v-2.7z"/><path d="M9 4.3l2.7 2.7"/></svg><span class="lb">글자 고치기</span></button>
-    <button data-tool="white" title="흰색으로 가리기 (W)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 13.5h7.5"/><path d="M9.6 2.8l3.6 3.6-6.6 6.6H4.1L2.2 11.1z"/><path d="M6 6.4l3.6 3.6"/></svg><span class="lb">지우기</span></button>
+    <button data-tool="white" title="지우개 (W)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 13.5h7.5"/><path d="M9.6 2.8l3.6 3.6-6.6 6.6H4.1L2.2 11.1z"/><path d="M6 6.4l3.6 3.6"/></svg><span class="lb">지우기</span></button>
     <button data-tool="hl" title="형광펜 (H)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 2.5l3.7 3.7-5.6 5.6H4.2V8.1z"/><path d="M2.5 13.5h5"/></svg><span class="lb">형광펜</span></button>
   </div>
   <div class="grp right">
@@ -64,6 +64,11 @@
   <span class="sep pw"></span>
   <div class="seg mini pw" id="hlWidth"><span class="ind"></span><button data-v="6" title="가늘게"><i style="height:3px"></i></button><button data-v="11" class="on" title="보통"><i style="height:6px"></i></button><button data-v="18" title="굵게"><i style="height:9px"></i></button></div>
   <span class="tip pw">Shift 누르고 그리면 곧은 줄</span>
+</div>
+<div id="erOpts" class="subopts">
+  <span class="to-lb">지우개</span>
+  <div class="seg mini" id="erMode"><span class="ind"></span><button data-v="text">글자만</button><button data-v="all">전부</button><button data-v="box">흰 상자</button></div>
+  <span class="tip" id="erTip"></span>
 </div>
 <div id="textOpts" class="subopts">
   <span class="to-lb">글자</span>
@@ -159,6 +164,6 @@
 <div id="printArea"></div>
 <script src="lib/pdf-lib.min.js"></script>
 <script src="lib/fontkit.umd.min.js"></script>
-<script type="module" src="app.js?v=26"></script>
+<script type="module" src="app.js?v=27"></script>
 </body>
 </html>

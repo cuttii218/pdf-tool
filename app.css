@@ -385,3 +385,13 @@ select{appearance:none;-webkit-appearance:none;padding-right:24px!important;curs
 body.dragging,body.dragging *{cursor:grabbing!important;user-select:none!important}
 body.dragging .hint{opacity:.35}
 .an.tx.sel{box-shadow:0 0 0 4px rgba(37,99,235,.1)}
+
+/* 지우개 */
+.an.erase{border-radius:2px;pointer-events:none}
+.an.erase:not(.ghost){background:repeating-linear-gradient(135deg,rgba(255,255,255,.88) 0 6px,rgba(236,240,246,.88) 6px 12px)}
+.an.erase.drawing{background:rgba(220,38,38,.06);outline:1.5px dashed rgba(220,38,38,.7);outline-offset:0}
+.tool-white .ov .an.erase{pointer-events:auto;outline:1px dashed rgba(93,102,121,.45)}
+.tool-white .ov .an.erase:hover{outline-color:var(--ac)}
+.tool-white .ov .an.erase.sel{outline:1.5px solid var(--ac)}
+.tool-white .ov .an:not(.erase):not(.box){pointer-events:none}
+.tool-white .ov .an .xb{pointer-events:auto}
