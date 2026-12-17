@@ -668,7 +668,7 @@ function drawOverlay(p) {
       ov.appendChild(d);
     }
   }
-  if (S.tool === 'select') drawImgHits(p);
+  if (S.tool === 'edit') drawImgHits(p);
   if (S.tool === 'edit') drawHints(p);
   if (S.find) drawFind(p);
 }
@@ -736,7 +736,7 @@ async function pageImages(p) {
 function drawImgHits(p) {
   S.imgs ||= new Map();
   const ims = S.imgs.get(lineKey(p));
-  if (ims === undefined) { pageImages(p).then(() => { const cur = pageOf(p.id); if (cur && S.tool === 'select') drawOverlay(cur); }); return; }
+  if (ims === undefined) { pageImages(p).then(() => { const cur = pageOf(p.id); if (cur && S.tool === 'edit') drawOverlay(cur); }); return; }
   if (!ims) return;
   const e = els.get(p.id), vp = vpOf(p, scale());
   ims.forEach((im, i) => {
@@ -1259,7 +1259,7 @@ addEventListener('resize', () => moveInd($('tools')));
 function setTool(t) {
   S.tool = t;
   if (S.selImg) S.selImg = null;
-  if (S.selAnnot != null) { const [, a] = findAnnot(S.selAnnot); if (!a || a.type === 'erase' || t !== 'select' && t !== 'edit') S.selAnnot = null; }
+  if (S.selAnnot != null) { const [, a] = findAnnot(S.selAnnot); if (!a || a.type === 'erase' || (a.type === 'img' && t !== 'edit') || t !== 'select' && t !== 'edit') S.selAnnot = null; }
   document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   moveInd($('tools'));
   $('view').className = 'tool-' + t;
@@ -1268,7 +1268,7 @@ function setTool(t) {
   $('erOpts').classList.toggle('act', t === 'white'); if (t === 'white') requestAnimationFrame(syncErUi);
   for (const p of S.pages) { drawOverlay(p); const e = els.get(p.id); if (e) t === 'edit' ? hintObs.observe(e.pg) : hintObs.unobserve(e.pg); }
   if (t === 'edit') localFontList();
-  if (t === 'edit') toast('점선 상자를 누르면 고치고, 끌면 옮겨요. 오른쪽 클릭하면 단어별로 나눠요.', 4000);
+  if (t === 'edit') toast('점선 상자를 누르면 고치고, 끌면 옮겨요. 그림도 끌어서 옮기거나 크기를 바꿀 수 있어요.', 4000);
 }
 document.querySelectorAll('#tools button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 $('fSize').addEventListener('change', () => {
@@ -2438,6 +2438,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v30'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v31'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
