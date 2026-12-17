@@ -19,7 +19,7 @@ function newDoc() {
     id: ++docSeq, sources: [], pages: [], name: '', handle: null, zoom: 1,
     sel: new Set(), cur: null, dirty: false, undo: [], redo: [], scroll: 0, overwriteOk: false,
     selAnnot: null, splitLines: new Set(), joinLines: new Set(), lines: new Map(), preview: new Map(), tc: new Map(),
-    els: new Map(), thumbs: new Map(), fontBytes: G.fontBytes,
+    els: new Map(), thumbs: new Map(), fontBytes: G.fontBytes, autoKey: 'auto:' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()),
   };
   Object.defineProperty(d, 'tool', { get: () => G.tool, set: v => { G.tool = v; } });
   d.box = { pages: document.createElement('div'), thumbs: document.createElement('div') };
@@ -39,10 +39,12 @@ function toast(msg, ms = 2600) {
   clearTimeout(toast.t); if (ms) toast.t = setTimeout(() => t.classList.remove('show'), ms);
 }
 function status(msg) { $('stMsg').textContent = msg || ''; }
-function ask(msg, buttons = [['취소', null], ['확인', true]], input) {
+function ask(msg, buttons = [['취소', null], ['확인', true]], input, secret) {
   return new Promise(res => {
     const d = $('dlg'); $('dlgMsg').textContent = msg;
     const inp = $('dlgIn'); inp.hidden = input === undefined; if (input !== undefined) inp.value = input;
+    inp.type = secret ? 'password' : 'text';
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); box.lastChild.click(); d.close(); } };
     const box = $('dlgBtns'); box.innerHTML = '';
     let val = null;
     buttons.forEach(([label, v], i) => {
@@ -65,7 +67,44 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function setTitle() {
   document.title = (S.name ? S.name + (S.dirty ? ' *' : '') + ' - ' : '') + 'PDF 도구';
   $('stName').textContent = S.name ? S.name + '.pdf' + (S.dirty ? ' (수정됨)' : '') : '';
-  renderTabs();
+  renderTabs(); scheduleAuto(S);
+}
+/* ---------- 작업 자동 보관: 저장 안 한 문서를 PC 안(브라우저 저장소)에 몇 초마다 보관 ---------- */
+const autoTimers = new Map();
+function scheduleAuto(d) {
+  if (!d || !d.autoKey) return;
+  clearTimeout(autoTimers.get(d)); autoTimers.set(d, setTimeout(() => autoSave(d), 2500));
+}
+async function autoSave(d) {
+  try {
+    if (!DOCS.includes(d) || !d.dirty || !d.pages.length) { await idb('readwrite', s => s.delete(d.autoKey)); return; }
+    await idb('readwrite', s => s.put({ name: d.name, t: Date.now(), handle: d.handle || null, zoom: d.zoom,
+      sources: d.sources.map(x => ({ name: x.name, bytes: x.bytes })), pages: JSON.parse(JSON.stringify(d.pages)) }, d.autoKey));
+  } catch (e) { console.warn('자동 보관 실패', e); }
+}
+async function checkRecovery() {
+  let keys = [];
+  try { keys = ((await idb('readonly', s => s.getAllKeys())) || []).filter(k => String(k).startsWith('auto:')); } catch { return; }
+  if (!keys.length) return;
+  const recs = [];
+  for (const k of keys) { try { const r = await idb('readonly', s => s.get(k)); if (r && r.pages && r.pages.length) recs.push([k, r]); } catch {} }
+  if (!recs.length) return;
+  recs.sort((a, b) => b[1].t - a[1].t);
+  const list = recs.map(([, r]) => `· ${r.name || '새 문서'} (${new Date(r.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })})`).join('\n');
+  const r = await ask(`저장하지 않고 닫힌 작업이 ${recs.length}개 있어요.\n${list}\n\n복구할까요?`, [['버리기', 'drop'], ['나중에', null], ['복구', 'ok']]);
+  if (r === 'drop') { for (const [k] of recs) await idb('readwrite', s => s.delete(k)).catch(() => {}); return; }
+  if (r !== 'ok') return;
+  for (const [k, rec] of recs) {
+    try {
+      if (S.pages.length) switchDoc(newDoc());
+      S.autoKey = k;
+      for (const src of rec.sources) await loadSource(src.bytes, src.name);
+      for (const p of rec.pages) { uid = Math.max(uid, p.id + 1); for (const a of p.annots || []) uid = Math.max(uid, (a.id || 0) + 1); }
+      S.pages = rec.pages; S.name = rec.name; S.handle = rec.handle || null; S.zoom = rec.zoom || 1; S.dirty = true;
+      $('empty').classList.add('hide'); refresh(); setTitle(); fitWidth();
+    } catch (e) { console.warn('복구 실패', e); }
+  }
+  toast('작업을 복구했어요. 저장하면 파일에 반영돼요', 4000);
 }
 
 /* ---------- 되돌리기 ---------- */
@@ -83,7 +122,43 @@ function after() {
 }
 
 /* ---------- 열기 ---------- */
+/* 암호·제한이 걸린 PDF는 열 때 qpdf로 풀어서 씀 (안 풀면 저장할 때 내용이 깨짐) */
+let qpdfP = null;
+function getQpdf() {
+  if (!qpdfP) qpdfP = (async () => {
+    if (!window.QPDF) { await loadScript('./lib/qpdf.js'); window.QPDF = window.Module; }
+    return window.QPDF({ locateFile: () => abs('./lib/qpdf.wasm'), print: () => {}, printErr: () => {} });
+  })();
+  return qpdfP;
+}
+function isEncrypted(bytes) {
+  const n = bytes.length, chunk = 1 << 20;
+  const td = new TextDecoder('latin1');
+  for (let i = 0; i < n; i += chunk - 16) if (td.decode(bytes.subarray(i, Math.min(n, i + chunk))).includes('/Encrypt')) return true;
+  return false;
+}
+async function decryptIfNeeded(bytes, name) {
+  if (!isEncrypted(bytes)) return bytes;
+  const q = await getQpdf();
+  const run = pw => {
+    try { q.FS.unlink('/o.pdf'); } catch {}
+    q.FS.writeFile('/i.pdf', bytes);
+    let r; try { r = q.callMain(['--password=' + pw, '--decrypt', '/i.pdf', '/o.pdf']); } catch (e) { r = 2; }
+    if (r === 0 || r === 3) { try { return q.FS.readFile('/o.pdf'); } catch {} }
+    return null;
+  };
+  let out = run('');
+  for (let tries = 0; !out && tries < 5; tries++) {
+    const pw = await ask(`'${name}'에 비밀번호가 걸려 있어요.` + (tries ? '\n비밀번호가 맞지 않아요. 다시 입력해 주세요.' : ''), [['취소', null], ['열기', true]], '', true);
+    if (pw === null) { const e = new Error('취소'); e.cancel = true; throw e; }
+    out = run(pw);
+  }
+  if (!out) { const e = new Error('비밀번호가 맞지 않아요'); e.cancel = true; throw e; }
+  toast(`'${name}'의 암호·제한을 풀어서 열었어요. 저장하면 암호 없는 파일이 돼요`, 5000);
+  return out;
+}
 async function loadSource(bytes, name) {
+  bytes = await decryptIfNeeded(bytes, name);
   const pdf = await pdfjsLib.getDocument({ data: bytes.slice(), ...PDFOPT }).promise;
   const proxies = [];
   for (let i = 1; i <= pdf.numPages; i++) proxies.push(await pdf.getPage(i));
@@ -142,7 +217,7 @@ async function openDocs(list, name, handle, dirty, order) {
     console.error(e);
     status('');
     if (!S.pages.length && DOCS.length > 1) closeDoc(S, true);
-    ask(e && e.name === 'PasswordException' ? '암호가 걸린 PDF는 아직 열 수 없어요.' : 'PDF를 열지 못했어요.\n' + (e.message || e), [['확인', null]]);
+    if (!e.cancel) ask('PDF를 열지 못했어요.\n' + (e.message || e), [['확인', null]]);
   }
 }
 async function appendFiles(files, at) {
@@ -280,6 +355,7 @@ async function closeDoc(d, force) {
   for (const s of d.sources) { try { s.pdf.destroy(); } catch {} }
   for (const v of d.preview.values()) { try { v.doc.destroy(); } catch {} }
   d.box.pages.remove(); d.box.thumbs.remove(); DOCS.splice(i, 1);
+  idb('readwrite', s => s.delete(d.autoKey)).catch(() => {});
   if (d === S) { S = null; switchDocAfterClose(DOCS[Math.min(i, DOCS.length - 1)] || newDoc()); }
   renderTabs();
 }
@@ -1563,6 +1639,7 @@ async function renderRecent() {
   }
 }
 renderRecent();
+setTimeout(checkRecovery, 600);
 
 /* ---------- 페이지 나누기 ---------- */
 const SP = { cuts: new Set(), ex: new Set(), names: new Map(), dir: null, thumbs: new Map(), prevKey: null };
@@ -1818,7 +1895,9 @@ async function mgAdd(files, mark) {
   files = await Promise.all([...files].map(asPdf));
   for (const f of files) {
     if (MG.items.some(x => x.name === f.name && x.size === f.size && x.mtime === f.lastModified)) continue;
-    const it = { id: ++MG.seq, name: f.name, size: f.size, mtime: f.lastModified, mark, bytes: new Uint8Array(await f.arrayBuffer()), pages: '…', thumb: null, doc: null };
+    let bytes = new Uint8Array(await f.arrayBuffer());
+    try { bytes = await decryptIfNeeded(bytes, f.name); } catch (e) { continue; }
+    const it = { id: ++MG.seq, name: f.name, size: f.size, mtime: f.lastModified, mark, bytes, pages: '…', thumb: null, doc: null };
     MG.items.push(it);
     pdfjsLib.getDocument({ data: it.bytes.slice(), ...PDFOPT }).promise.then(async doc => {
       it.pages = doc.numPages; const pg = await doc.getPage(1); const v1 = pg.getViewport({ scale: 1 });
@@ -1970,5 +2049,5 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v22'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v23'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
