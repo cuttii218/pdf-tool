@@ -371,3 +371,17 @@ select{appearance:none;-webkit-appearance:none;padding-right:24px!important;curs
 #textOpts.act,.subopts.act{animation:opt-in .34s var(--spring) both}
 @keyframes opt-in{from{opacity:0;transform:translateX(-50%) translateY(-6px) scale(.97)}to{opacity:1;transform:translateX(-50%)}}
 .pagesBox{padding-top:62px}
+
+/* 원래 문서의 그림 고르기 */
+.imghit{position:absolute;cursor:move;border-radius:2px;transition:box-shadow .18s var(--ease)}
+.tool-select .ov .imghit{pointer-events:auto}
+.imghit:hover{box-shadow:0 0 0 1.5px rgba(37,99,235,.6),0 0 0 5px rgba(37,99,235,.12)}
+.imghit.sel,.an.img.sel{outline:0;box-shadow:0 0 0 1.5px var(--ac),0 0 0 5px rgba(37,99,235,.14)}
+.imghit.sel{animation:ui-pop .22s var(--spring)}
+.an.img{background-size:100% 100%;background-repeat:no-repeat}
+.tool-select .ov .an.img{pointer-events:auto}
+/* 글자 줄 옮기기 */
+.hint{cursor:grab}
+body.dragging,body.dragging *{cursor:grabbing!important;user-select:none!important}
+body.dragging .hint{opacity:.35}
+.an.tx.sel{box-shadow:0 0 0 4px rgba(37,99,235,.1)}

@@ -630,6 +630,14 @@ function drawOverlay(p) {
       const d = div('an ' + a.type + gh, r[0], r[1], r[2] - r[0], r[3] - r[1]); d.dataset.aid = a.id; if (a.color) d.style.setProperty('--hc', a.color);
       if (S.selAnnot === a.id) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
       ov.appendChild(d);
+    } else if (a.type === 'img') {
+      if (!fresh) { const o = normRect(vp.convertToViewportRectangle(a.orig)); ov.appendChild(div('an cover', o[0], o[1], o[2] - o[0], o[3] - o[1])); }
+      if (a.del) continue;
+      const r = normRect(vp.convertToViewportRectangle(a.rect));
+      const d = div('an img' + gh, r[0], r[1], r[2] - r[0], r[3] - r[1]); d.dataset.aid = a.id;
+      const bmp = IMGBMP.get(a.bmp); if (bmp && !fresh) d.style.backgroundImage = `url(${bmp})`;
+      if (S.selAnnot === a.id) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
+      ov.appendChild(d);
     } else if (a.type === 'pen') {
       const vpts = a.pts.map(q => vp.convertToViewportPoint(q[0], q[1])), w = a.w * sc;
       const xs = vpts.map(q => q[0]), ys = vpts.map(q => q[1]);
@@ -650,9 +658,89 @@ function drawOverlay(p) {
       ov.appendChild(d);
     }
   }
+  if (S.tool === 'select') drawImgHits(p);
   if (S.tool === 'edit') drawHints(p);
   if (S.find) drawFind(p);
 }
+/* ---------- 원래 문서의 그림 옮기기 ---------- */
+const IMGBMP = new Map(); let bmpSeq = 0;
+async function pageImages(p) {
+  S.imgs ||= new Map(); const key = lineKey(p);
+  if (S.imgs.has(key)) return S.imgs.get(key);
+  S.imgs.set(key, null);
+  const out = [];
+  try {
+    const pr = proxy(p), ol = await pr.getOperatorList(), O = pdfjsLib.OPS;
+    const [vx0, vy0, vx1, vy1] = pr.view, pageA = (vx1 - vx0) * (vy1 - vy0);
+    let ctm = [1, 0, 0, 1, 0, 0], form = 0; const st = [];
+    for (let i = 0; i < ol.fnArray.length; i++) {
+      const f = ol.fnArray[i], a = ol.argsArray[i];
+      if (f === O.save) st.push(ctm);
+      else if (f === O.restore) ctm = st.pop() || ctm;
+      else if (f === O.transform) ctm = mmul(a, ctm);
+      else if (f === O.paintFormXObjectBegin) form++;
+      else if (f === O.paintFormXObjectEnd) form--;
+      else if (f === O.paintImageXObject && !form) {
+        if (Math.abs(ctm[1]) > 1e-3 || Math.abs(ctm[2]) > 1e-3) continue; // 돌아간 그림은 제외
+        const pts = [[0, 0], [1, 1]].map(([x, y]) => mpt(ctm, x, y));
+        const r = [Math.min(pts[0][0], pts[1][0]), Math.min(pts[0][1], pts[1][1]), Math.max(pts[0][0], pts[1][0]), Math.max(pts[0][1], pts[1][1])];
+        const w = r[2] - r[0], h = r[3] - r[1];
+        if (w < 6 || h < 6 || w * h > pageA * 0.8) continue; // 너무 작거나 페이지 전체(스캔본)는 제외
+        out.push({ orig: r.map(v => Math.round(v * 1000) / 1000) });
+      }
+    }
+  } catch (e) { console.warn('그림 찾기 실패', e); }
+  S.imgs.set(key, out); return out;
+}
+function drawImgHits(p) {
+  S.imgs ||= new Map();
+  const ims = S.imgs.get(lineKey(p));
+  if (ims === undefined) { pageImages(p).then(() => { const cur = pageOf(p.id); if (cur && S.tool === 'select') drawOverlay(cur); }); return; }
+  if (!ims) return;
+  const e = els.get(p.id), vp = vpOf(p, scale());
+  ims.forEach((im, i) => {
+    if (p.annots.some(a => a.type === 'img' && a.orig.every((v, j) => Math.abs(v - im.orig[j]) < 0.01))) return;
+    const r = normRect(vp.convertToViewportRectangle(im.orig));
+    const d = div('imghit', r[0], r[1], r[2] - r[0], r[3] - r[1]); d.dataset.ii = i;
+    d.title = '그림 — 끌어서 옮기기 · 모서리로 크기 · Delete로 지우기';
+    if (S.selImg === p.id + ':' + i) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
+    e.ov.appendChild(d);
+  });
+}
+function selectImg(p, i) {
+  const prevA = S.selAnnot; S.selAnnot = null; S.selImg = p.id + ':' + i;
+  if (prevA != null) { const [pp] = findAnnot(prevA); if (pp && pp !== p) drawOverlay(pp); }
+  drawOverlay(p);
+}
+function imgAnnot(p, im) { // 처음 손댈 때 지금 화면에서 그림을 잘라 둠 (옮기는 동안 보여 줄 용도)
+  const a = { id: uid++, type: 'img', orig: im.orig.slice(), rect: im.orig.slice(), del: false, bmp: ++bmpSeq };
+  try {
+    const e = els.get(p.id), cv = e.cv, k = cv.width / e.pg.clientWidth;
+    const r = normRect(vpOf(p, scale()).convertToViewportRectangle(im.orig));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round((r[2] - r[0]) * k)); c.height = Math.max(1, Math.round((r[3] - r[1]) * k));
+    c.getContext('2d').drawImage(cv, r[0] * k, r[1] * k, c.width, c.height, 0, 0, c.width, c.height);
+    IMGBMP.set(a.bmp, c.toDataURL());
+  } catch {}
+  return a;
+}
+// 고른 것을 방향키로 조금씩 (Shift: 10칸)
+function nudge(dxp, dyp) {
+  if (S.selImg) {
+    const [pid, i] = S.selImg.split(':').map(Number), p = pageOf(pid), im = p && (S.imgs.get(lineKey(p)) || [])[i]; if (!im) return false;
+    const a = imgAnnot(p, im); change(() => p.annots.push(a)); S.selImg = null; S.selAnnot = a.id;
+  }
+  if (S.selAnnot == null) return false;
+  const [p, a] = findAnnot(S.selAnnot); if (!p) return false;
+  const vp = vpOf(p, scale());
+  const sh = (x, y) => { const [vx, vy] = vp.convertToViewportPoint(x, y); return vp.convertToPdfPoint(vx + dxp, vy + dyp); };
+  change(() => {
+    if (a.type === 'text') [a.ax, a.ay] = sh(a.ax, a.ay);
+    else if (a.type === 'pen') a.pts = a.pts.map(q => sh(q[0], q[1]));
+    else if (a.rect) a.rect = normRect([...sh(a.rect[0], a.rect[1]), ...sh(a.rect[2], a.rect[3])]);
+  });
+  drawOverlay(p); return true;
+}
+
 /* ---------- 형광펜 ---------- */
 const HL = (() => { try { return Object.assign({ mode: 'pen', color: '#ffe600', w: 11 }, JSON.parse(localStorage.getItem('pdft-hl') || '{}')); } catch { return { mode: 'pen', color: '#ffe600', w: 11 }; } })();
 function saveHl() { try { localStorage.setItem('pdft-hl', JSON.stringify(HL)); } catch {} }
@@ -694,6 +782,7 @@ function div(cls, l, t, w, h) {
 function addX(d) { const x = document.createElement('div'); x.className = 'xb'; x.title = '지우기 (Delete)'; x.textContent = '×'; d.appendChild(x); }
 function selectAnnot(aid) {
   const prev = S.selAnnot; S.selAnnot = aid;
+  if (S.selImg) { const pid = +S.selImg.split(':')[0]; S.selImg = null; const pp = pageOf(pid); if (pp) drawOverlay(pp); }
   if (aid != null) { const [, a] = findAnnot(aid); syncOpts(a); if (a && a.type === 'text') $('textOpts').classList.add('act'); }
   for (const id of [prev, aid]) { if (id == null) continue; const [p] = findAnnot(id); if (p) drawOverlay(p); }
 }
@@ -708,6 +797,24 @@ function bindOverlay(ov, pid) {
     const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
     const sc = scale(), vp = vpOf(p, sc);
     const hit = ev.target.closest('.an[data-aid]');
+    const ih = !hit && ev.target.closest('.imghit');
+    if (ih) { // 원래 문서의 그림: 고르기 → 끌면 옮기기, 모서리는 크기, ×는 지우기
+      ev.preventDefault();
+      const im = (S.imgs.get(lineKey(p)) || [])[+ih.dataset.ii]; if (!im) return;
+      if (ev.target.classList.contains('xb')) { const a = imgAnnot(p, im); a.del = true; change(() => p.annots.push(a)); S.selImg = null; drawOverlay(p); return; }
+      selectImg(p, +ih.dataset.ii);
+      const corner = ev.target.dataset.c || null, sx0 = ev.clientX, sy0 = ev.clientY;
+      const mv = e2 => {
+        if (Math.hypot(e2.clientX - sx0, e2.clientY - sy0) < 3) return;
+        removeEventListener('pointermove', mv); removeEventListener('pointerup', upd);
+        const a = imgAnnot(p, im); S.undo.push(snapshot()); S.redo = []; p.annots.push(a);
+        S.selImg = null; S.selAnnot = a.id; drawOverlay(p);
+        startDrag(ev, p, a.id, corner, null, true);
+      };
+      const upd = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', upd); };
+      addEventListener('pointermove', mv); addEventListener('pointerup', upd);
+      return;
+    }
     if (ev.target.classList.contains('xb')) { ev.preventDefault(); ev.stopPropagation(); deleteAnnot(); return; }
     if (hit) { // 이미 있는 상자: 어떤 도구든 끌면 이동, 모서리는 크기 조절, 글자는 클릭하면 편집
       const aid = +hit.dataset.aid, isTx = hit.classList.contains('tx');
@@ -764,6 +871,7 @@ function bindOverlay(ov, pid) {
       };
       addEventListener('pointermove', move); addEventListener('pointerup', up);
     } else if (S.tool === 'select') {
+      if (S.selImg) { S.selImg = null; drawOverlay(p); }
       if (S.selAnnot != null) selectAnnot(null);
     }
   });
@@ -771,15 +879,17 @@ function bindOverlay(ov, pid) {
     const hit = ev.target.closest('.an.tx[data-aid]'); if (hit) { ev.preventDefault(); editText(+hit.dataset.aid); }
   });
 }
-function startDrag(ev, p, aid, corner, done) {
+function startDrag(ev, p, aid, corner, done, noUndo) {
   const sc = scale(), vp = vpOf(p, sc);
   const a = p.annots.find(x => x.id === aid); if (!a) return;
   const sx = ev.clientX, sy = ev.clientY; const orig = clone(a);
-  let moved = false, pushed = false;
+  let moved = false, pushed = !!noUndo;
+  document.body.classList.add('dragging');
   const move = e2 => {
-    const dx = e2.clientX - sx, dy = e2.clientY - sy;
+    let dx = e2.clientX - sx, dy = e2.clientY - sy;
     if (!moved && Math.hypot(dx, dy) < 3) return;
     moved = true;
+    if (!corner && e2.shiftKey) Math.abs(dx) > Math.abs(dy) ? dy = 0 : dx = 0; // Shift: 가로·세로로만
     if (!pushed) { S.undo.push(snapshot()); S.redo = []; pushed = true; }
     const shift = (px, py) => { const [vx, vy] = vp.convertToViewportPoint(px, py); return vp.convertToPdfPoint(vx + dx, vy + dy); };
     if (a.type === 'pen') {
@@ -791,13 +901,18 @@ function startDrag(ev, p, aid, corner, done) {
       let [l, t, r, b] = v;
       if (corner.includes('l')) l = Math.min(r - 4, l + dx); else r = Math.max(l + 4, r + dx);
       if (corner.includes('t')) t = Math.min(b - 4, t + dy); else b = Math.max(t + 4, b + dy);
+      if (a.type === 'img' && !e2.shiftKey) { // 그림은 비율 유지 (Shift: 자유롭게)
+        const ow = v[2] - v[0], oh = v[3] - v[1], k = Math.max((r - l) / ow, (b - t) / oh);
+        if (corner.includes('l')) l = r - ow * k; else r = l + ow * k;
+        if (corner.includes('t')) t = b - oh * k; else b = t + oh * k;
+      }
       a.rect = normRect([...vp.convertToPdfPoint(l, t), ...vp.convertToPdfPoint(r, b)]);
     } else { const r = orig.rect; a.rect = normRect([...shift(r[0], r[1]), ...shift(r[2], r[3])]); }
     drawOverlay(p);
   };
   const up = () => {
-    removeEventListener('pointermove', move); removeEventListener('pointerup', up);
-    if (moved) { S.dirty = true; setTitle(); updateButtons(); }
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging');
+    if (moved || noUndo) { S.dirty = true; setTitle(); updateButtons(); drawOverlay(p); }
     if (done) done(moved);
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up);
@@ -826,7 +941,7 @@ function editText(aid, isNew, fromLine) {
       if (!S.undo.length) { S.dirty = false; setTitle(); }
       drawOverlay(p); updateButtons(); return;
     }
-    if (a.lineKey && txt === a.orig) { // 원래 글자로 되돌림
+    if (a.lineKey && txt === a.orig && !movedOf(a)) { // 원래 글자로 되돌림
       S.undo.push(snapshot()); p.annots = p.annots.filter(x => x.id !== aid); S.selAnnot = null;
       S.dirty = true; setTitle(); drawOverlay(p); updateButtons(); return;
     }
@@ -845,8 +960,14 @@ function editText(aid, isNew, fromLine) {
   });
 }
 function deleteAnnot() {
+  if (S.selImg) {
+    const [pid, i] = S.selImg.split(':').map(Number), p = pageOf(pid), im = p && (S.imgs.get(lineKey(p)) || [])[i];
+    S.selImg = null; if (!im) return false;
+    const a = imgAnnot(p, im); a.del = true; change(() => p.annots.push(a)); drawOverlay(p); return true;
+  }
   const aid = S.selAnnot; if (aid == null) return false;
-  const [p] = findAnnot(aid); if (!p) return false;
+  const [p, a0] = findAnnot(aid); if (!p) return false;
+  if (a0.type === 'img') { change(() => { a0.del = true; }); S.selAnnot = null; drawOverlay(p); return true; }
   change(() => { p.annots = p.annots.filter(x => x.id !== aid); }); S.selAnnot = null; return true;
 }
 
@@ -985,8 +1106,8 @@ function drawHints(p) {
       if (hit(normRect(w.cover))) continue;
       const r = normRect(vp.convertToViewportRectangle(w.cover));
       const h = div('hint' + (split ? ' word' : ''), r[0], r[1], r[2] - r[0], r[3] - r[1]);
-      h.title = w.text + (l.words ? (split ? '\n(오른쪽 클릭: 줄로 합치기)' : '\n(오른쪽 클릭: 단어로 나누기)') : '');
-      h.addEventListener('pointerdown', ev => { if (ev.button !== 0) return; ev.preventDefault(); ev.stopPropagation(); useLine(p.id, w); });
+      h.title = w.text + '\n누르면 고치기 · 끌면 옮기기' + (l.words ? (split ? ' · 오른쪽 클릭: 줄로 합치기' : ' · 오른쪽 클릭: 단어로 나누기') : '');
+      h.addEventListener('pointerdown', ev => { if (ev.button !== 0) return; ev.preventDefault(); ev.stopPropagation(); dragLine(ev, p, w); });
       h.addEventListener('contextmenu', ev => {
         ev.preventDefault(); ev.stopPropagation(); if (!l.words) return;
         const toWords = !split;
@@ -1004,13 +1125,59 @@ async function loadHints(p, force) {
   const ee = cur && els.get(cur.id); if (ee) { ee.tlKey = ''; buildTextLayer(cur, ee, scale()); }
   S.findLines?.delete(p.src + ':' + p.idx);
 }
+const movedOf = a => (a.ax0 != null && (Math.abs(a.ax - a.ax0) > 0.05 || Math.abs(a.ay - a.ay0) > 0.05)) ? [a.ax - a.ax0, a.ay - a.ay0] : null;
+function lineAnnot(p, l) {
+  if (p.annots.some(x => x.lineKey === l.key || (x.lineKey && x.cover && Math.min(x.cover[2], l.cover[2]) - Math.max(x.cover[0], l.cover[0]) > 1 && Math.min(x.cover[3], l.cover[3]) - Math.max(x.cover[1], l.cover[1]) > 1))) return null;
+  const a = { id: uid++, type: 'text', ax: l.ax, ay: l.ay, ax0: l.ax, ay0: l.ay, size: l.size, color: '#000000', text: l.text, orig: l.text, font: 'sans', base: BASE, kind: l.kind || 'ocr', rot: l.rot, white: true, cover: l.cover, lineKey: l.key };
+  setFontOf(p, a, l.font || 'sans');
+  return a;
+}
+function matchLocalFont(p, a, l) { // PC 글꼴은 뒤에서 찾아서, 찾으면 바로 바꿔 끼움 (입력은 막지 않음)
+  (async () => {
+    let k = l.pdfFont ? await resolveLocalFont(l.pdfFont) : null;
+    if (!k && l.mono) k = await resolveLocalFont('CourierNew');
+    if (!k || !p.annots.includes(a) || a.ownFont) return;
+    setFontOf(p, a, k);
+    const d = els.get(p.id)?.ov.querySelector(`.an.tx[data-aid="${a.id}"]`);
+    if (d) {
+      const [x, y] = vpOf(p, scale()).convertToViewportPoint(a.ax, a.ay);
+      d.style.left = x + 'px'; d.style.top = y + 'px'; d.style.fontFamily = `"${FONTS[k].css}", NotoKR, sans-serif`;
+      if (!d.isContentEditable) drawOverlay(p);
+    }
+    if (S.selAnnot === a.id) syncOpts(a);
+  })();
+}
+// 점선 상자를 끌면 그 줄(단어)을 통째로 옮김
+function dragLine(ev, p, l) {
+  const sx = ev.clientX, sy = ev.clientY; let a = null, done = false;
+  const move = e2 => {
+    if (done) return;
+    if (!a) {
+      if (Math.hypot(e2.clientX - sx, e2.clientY - sy) < 4) return;
+      a = lineAnnot(p, l); if (!a) { done = true; return; }
+      change(() => p.annots.push(a)); S.selAnnot = a.id; matchLocalFont(p, a, l);
+      document.body.classList.add('dragging');
+    }
+    let dx = e2.clientX - sx, dy = e2.clientY - sy;
+    if (e2.shiftKey) Math.abs(dx) > Math.abs(dy) ? dy = 0 : dx = 0;
+    const vp = vpOf(p, scale()), [vx, vy] = vp.convertToViewportPoint(a.ax0, a.ay0);
+    [a.ax, a.ay] = vp.convertToPdfPoint(vx + dx, vy + dy);
+    drawOverlay(p);
+  };
+  const up = () => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging');
+    if (done) return;
+    if (!a) { useLine(p.id, l); return; }
+    S.dirty = true; setTitle(); updateButtons(); drawOverlay(p);
+  };
+  addEventListener('pointermove', move); addEventListener('pointerup', up);
+}
 function useLine(pid, l) {
   const p = pageOf(pid); if (!p) return;
-  if (p.annots.some(x => x.lineKey === l.key || (x.lineKey && x.cover && Math.min(x.cover[2], l.cover[2]) - Math.max(x.cover[0], l.cover[0]) > 1 && Math.min(x.cover[3], l.cover[3]) - Math.max(x.cover[1], l.cover[1]) > 1))) return;
-  const a = { id: uid++, type: 'text', ax: l.ax, ay: l.ay, size: l.size, color: '#000000', text: l.text, orig: l.text, font: 'sans', base: BASE, kind: l.kind || 'ocr', rot: l.rot, white: true, cover: l.cover, lineKey: l.key };
-  setFontOf(p, a, l.font || 'sans');
+  const a = lineAnnot(p, l); if (!a) return;
   change(() => p.annots.push(a));
   editText(a.id, false, true);
+  matchLocalFont(p, a, l); return;
   // PC 글꼴은 뒤에서 찾아서, 찾으면 바로 바꿔 끼움 (입력은 막지 않음)
   (async () => {
     let k = l.pdfFont ? await resolveLocalFont(l.pdfFont) : null;
@@ -1047,7 +1214,7 @@ function setTool(t) {
   $('hlOpts').classList.toggle('act', t === 'hl'); if (t === 'hl') requestAnimationFrame(syncHlUi);
   for (const p of S.pages) { drawOverlay(p); const e = els.get(p.id); if (e) t === 'edit' ? hintObs.observe(e.pg) : hintObs.unobserve(e.pg); }
   if (t === 'edit') localFontList();
-  if (t === 'edit') toast('점선 상자를 누르면 고칠 수 있어요. 오른쪽 클릭하면 단어별로 나눠요.', 4000);
+  if (t === 'edit') toast('점선 상자를 누르면 고치고, 끌면 옮겨요. 오른쪽 클릭하면 단어별로 나눠요.', 4000);
 }
 document.querySelectorAll('#tools button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 $('fSize').addEventListener('change', () => {
@@ -1191,6 +1358,22 @@ function tokenize(s) {
 }
 const mmul = (m, k) => [m[0] * k[0] + m[1] * k[2], m[0] * k[1] + m[1] * k[3], m[2] * k[0] + m[3] * k[2], m[2] * k[1] + m[3] * k[3], m[4] * k[0] + m[5] * k[2] + k[4], m[4] * k[1] + m[5] * k[3] + k[5]];
 const mpt = (m, x, y) => [x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5]];
+// 글꼴 폭 정보가 없는 기본 14 글꼴(Helvetica 등): pdf-lib에 들어 있는 폭 표를 씀
+const stdCache = new Map();
+function stdFontInfo(base) {
+  let n = base.replace(/^\//, '').replace(/^[A-Z]{6}\+/, '');
+  const bold = /bold|black|heavy/i.test(n), it = /italic|oblique/i.test(n);
+  let fam = /courier|mono/i.test(n) ? 'Courier' : /times|serif|roman|georgia|garamond/i.test(n) ? 'Times' : /helvetica|arial|sans|verdana|tahoma|calibri/i.test(n) ? 'Helvetica' : null;
+  if (!fam) return null;
+  const name = fam === 'Times' ? (bold && it ? 'Times-BoldItalic' : bold ? 'Times-Bold' : it ? 'Times-Italic' : 'Times-Roman')
+    : fam + (bold && it ? '-BoldOblique' : bold ? '-Bold' : it ? '-Oblique' : '');
+  if (!stdCache.has(name)) {
+    let e = null; try { e = PDFLib.StandardFontEmbedder.for(name); } catch {}
+    const memo = new Map();
+    stdCache.set(name, e && { two: false, w: c => { if (!memo.has(c)) { let w = 0; try { w = e.widthOfTextAtSize(String.fromCharCode(c), 1000); } catch {} memo.set(c, w); } return memo.get(c); } });
+  }
+  return stdCache.get(name);
+}
 function fontInfo(fd, ctx) {
   const { PDFName } = PDFLib; const N = k => PDFName.of(k);
   const get = (d, k) => { try { return d && d.lookup(N(k)); } catch { return undefined; } };
@@ -1212,7 +1395,7 @@ function fontInfo(fd, ctx) {
   }
   if (sub === '/Type3') return null;
   const fc = num(get(fd, 'FirstChar')), W = get(fd, 'Widths');
-  if (fc === undefined || !W) return null;
+  if (fc === undefined || !W) return stdFontInfo(String(get(fd, 'BaseFont') || ''));
   const arr = W.asArray().map(x => num(x) || 0);
   const mw = num(get(get(fd, 'FontDescriptor'), 'MissingWidth')) || 0;
   return { two: false, w: c => (c >= fc && c < fc + arr.length) ? arr[c - fc] : mw };
@@ -1246,7 +1429,7 @@ function cmapRev(fontsDict, fname, fi, ctx) {
   const res = rv.size ? rv : null; revCache.set(fd, res); return res;
 }
 // covers: [{id, rect}] (PDF 좌표). 지운 폭을 id별로 돌려줌
-function stripText(pg, covers, doc) {
+function stripText(pg, covers, doc, imgs = []) {
   const { PDFName, PDFArray, PDFDict, PDFRawStream, decodePDFRawStream } = PDFLib;
   const ctx = doc.context;
   const cont = pg.node.Contents(); if (!cont) return null;
@@ -1259,12 +1442,14 @@ function stripText(pg, covers, doc) {
     else return null;
     src += dec1(b) + '\n';
   }
-  let fontsDict = null;
-  try { const res = pg.node.Resources(); fontsDict = res && res.lookup(PDFName.of('Font'), PDFDict); } catch {}
+  let fontsDict = null, xoDict = null;
+  try { const res = pg.node.Resources(); fontsDict = res && res.lookup(PDFName.of('Font'), PDFDict); xoDict = res && res.lookup(PDFName.of('XObject'), PDFDict); } catch {}
+  const isImg = name => { try { const x = xoDict && xoDict.lookup(PDFName.of(name)); const st = x && x.dict; return !!st && String(st.get(PDFName.of('Subtype'))) === '/Image'; } catch { return false; } };
+  const imgLeft = imgs.slice();
   const fcache = new Map();
   const finfo = name => { if (!fcache.has(name)) { let fi = null; try { const fd = fontsDict && fontsDict.lookup(PDFName.of(name), PDFDict); fi = fd ? fontInfo(fd, ctx) : null; } catch {} fcache.set(name, fi); } return fcache.get(name); };
   const toks = tokenize(src);
-  let gs = { ctm: [1, 0, 0, 1, 0, 0], tc: 0, tw: 0, th: 1, tl: 0, fi: null, fs: 0, fname: '' }; const stack = [];
+  let gs = { ctm: [1, 0, 0, 1, 0, 0], tc: 0, tw: 0, th: 1, tl: 0, fi: null, fs: 0, fname: '', fill: '' }; const stack = [];
   const matches = [];
   let tm = [1, 0, 0, 1, 0, 0], tlm = tm, lost = false;
   const reps = [], got = new Map();
@@ -1296,7 +1481,7 @@ function stripText(pg, covers, doc) {
       return covers.find(c => uy0 >= c.rect[1] && uy0 <= c.rect[3] && mid >= c.rect[0] && mid <= c.rect[2]) || null;
     });
     if (!owner.some(Boolean)) return;
-    const m = { span, prefix, items, gl, owner, k, fi: gs.fi, fname: gs.fname, fs: gs.fs, th: gs.th, tc: gs.tc, tw: gs.tw };
+    const m = { span, prefix, items, gl, owner, k, fi: gs.fi, fname: gs.fname, fs: gs.fs, th: gs.th, tc: gs.tc, tw: gs.tw, M, fill: gs.fill };
     gl.forEach((g, i) => {
       const c = owner[i]; if (!c) return;
       const a = ux0 + g.x0 * sx, b = ux0 + g.x1 * sx;
@@ -1319,6 +1504,25 @@ function stripText(pg, covers, doc) {
       case 'BT': tm = tlm = [1, 0, 0, 1, 0, 0]; lost = false; break;
       case 'Tf': gs.fi = finfo(n(2)); gs.fname = n(2); gs.fs = n(1) || 0; break;
       case 'Tc': gs.tc = n(1) || 0; break;
+      case 'rg': case 'RG': if (t.v === 'rg') gs.fill = a.slice(-3).map(x => x.v).join(' ') + ' rg'; break;
+      case 'g': gs.fill = n(1) + ' g'; break;
+      case 'k': gs.fill = a.slice(-4).map(x => x.v).join(' ') + ' k'; break;
+      case 'cs': case 'sc': case 'scn': gs.fill = ''; break;
+      case 'Do': { // 옮기거나 지운 이미지
+        const name = n(1); if (!imgLeft.length || !name || !isImg(name)) break;
+        const C = gs.ctm, pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => mpt(C, x, y));
+        const bb = [Math.min(...pts.map(q => q[0])), Math.min(...pts.map(q => q[1])), Math.max(...pts.map(q => q[0])), Math.max(...pts.map(q => q[1]))];
+        const i = imgLeft.findIndex(im => im.orig.every((v, j) => Math.abs(v - bb[j]) < 1.5)); if (i < 0) break;
+        const im = imgLeft.splice(i, 1)[0];
+        if (im.del) { reps.push([span[0], span[1], '']); break; }
+        const [o, r] = [im.orig, im.rect], sx = (r[2] - r[0]) / (o[2] - o[0] || 1), sy = (r[3] - r[1]) / (o[3] - o[1] || 1);
+        const A = [sx, 0, 0, sy, r[0] - sx * o[0], r[1] - sy * o[1]];
+        const det = C[0] * C[3] - C[1] * C[2]; if (Math.abs(det) < 1e-9) break;
+        const Ci = [C[3] / det, -C[1] / det, -C[2] / det, C[0] / det, (C[2] * C[5] - C[3] * C[4]) / det, (C[1] * C[4] - C[0] * C[5]) / det];
+        const Mx = mmul(mmul(C, A), Ci).map(v => +v.toFixed(5)); // cm 행렬: Mx × C = C × A
+        reps.push([span[0], span[1], `q ${Mx.join(' ')} cm /${name} Do Q`]);
+        break;
+      }
       case 'Tw': gs.tw = n(1) || 0; break;
       case 'Tz': gs.th = (n(1) ?? 100) / 100; break;
       case 'TL': gs.tl = n(1) || 0; break;
@@ -1334,7 +1538,7 @@ function stripText(pg, covers, doc) {
   }
   // 새 글자를 원래 폰트 코드로 바꿀 수 있으면 원래 폰트로, 아니면 그 자리를 비움
   const hex2 = b => { let h = ''; for (let i = 0; i < b.length; i++) h += b.charCodeAt(i).toString(16).padStart(2, '0'); return h; };
-  const orig = new Set(), ins = new Map();
+  const orig = new Set(), ins = new Map(), extra = [];
   for (const c of covers) {
     const m = matches.find(x => x.owner.includes(c)); if (!m) continue;
     if (!c.text || c.text.includes('\n') || !c.keepFont) continue;
@@ -1351,6 +1555,12 @@ function stripText(pg, covers, doc) {
     }
     if (!ok) continue;
     if (hex) parts.push(`<${hex}>`);
+    if (c.move) { // 옮긴 글자: 원래 자리는 비우고, 같은 폰트로 새 자리에 다시 씀
+      const g0 = m.gl[m.owner.indexOf(c)], T = mmul([1, 0, 0, 1, g0.x0, 0], m.M);
+      T[4] += c.move[0]; T[5] += c.move[1];
+      extra.push(`q BT ${m.fill || '0 g'} /${m.fname} ${m.fs} Tf ${m.tc} Tc ${m.tw} Tw ${+(m.th * 100).toFixed(3)} Tz ${T.map(v => +v.toFixed(4)).join(' ')} Tm [${parts.join(' ')}] TJ ET Q`);
+      orig.add(c.id); continue;
+    }
     ins.set(c, { m, tokens: parts.join(' '), w }); orig.add(c.id);
   }
   const emitted = new Set();
@@ -1378,7 +1588,7 @@ function stripText(pg, covers, doc) {
     reps.push([m.span[0], m.span[1], `${m.prefix}[${out.join(' ')}] TJ`]);
   }
   for (const [id, r] of [...got]) got.set(id, r[1] - r[0]);
-  got.orig = orig;
+  got.orig = orig; got.extra = extra;
   if (!reps.length) return got;
   reps.sort((x, y) => y[0] - x[0]);
   let out = src;
@@ -1437,10 +1647,12 @@ async function buildPdf(list) {
   list.forEach((p, i) => {
     const pg = copied[i]; out.addPage(pg); pg.setRotation(degrees(absRot(p)));
     if (!p.annots.length) return;
-    const edits = p.annots.filter(a => a.type === 'text' && a.kind === 'pdf' && a.cover && a.text !== a.orig);
+    const edits = p.annots.filter(a => a.type === 'text' && a.kind === 'pdf' && a.cover && (a.text !== a.orig || movedOf(a)));
+    const imgs = p.annots.filter(a => a.type === 'img');
     let removed = new Map();
-    if (edits.length) { try { removed = stripText(pg, edits.map(a => ({ id: a.id, rect: normRect(a.cover), text: a.text, keepFont: (a.color || '#000000').toLowerCase() === '#000000' && !a.ownFont })), out) || new Map(); } catch (e) { console.warn('원래 글자 지우기 실패, 덮기로 처리', e); } }
+    if (edits.length || imgs.length) { try { removed = stripText(pg, edits.map(a => ({ id: a.id, rect: normRect(a.cover), text: a.text, move: movedOf(a), keepFont: (a.color || '#000000').toLowerCase() === '#000000' && !a.ownFont })), out, imgs) || new Map(); } catch (e) { console.warn('원래 글자 지우기 실패, 덮기로 처리', e); } }
     pg.translateContent(0, 0); // 원래 내용을 q/Q로 감싸서 좌표가 틀어지지 않게
+    if (removed.extra && removed.extra.length) pg.node.addContentStream(out.context.register(out.context.flateStream(enc1(removed.extra.join('\n')))));
     for (const a of p.annots) {
       if (a.type === 'box' || a.type === 'hl') {
         const [x0, y0, x1, y1] = a.rect;
@@ -1944,6 +2156,11 @@ addEventListener('keydown', e => {
   else if (c && k === 'f4') { e.preventDefault(); closeDoc(S); }
   else if (c && k === 'a' && document.activeElement === document.body) { e.preventDefault(); S.sel = new Set(S.pages.map(p => p.id)); refresh(); }
   else if (k === 'delete' || k === 'backspace') { if (!deleteAnnot() && k === 'delete' && S.sel.size) delPages(); }
+  else if (k.startsWith('arrow') && (S.selAnnot != null || S.selImg)) {
+    e.preventDefault(); const st = e.shiftKey ? 10 : 1;
+    nudge(k === 'arrowleft' ? -st : k === 'arrowright' ? st : 0, k === 'arrowup' ? -st : k === 'arrowdown' ? st : 0);
+  }
+  else if (k === 'escape' && S.selImg) { const pid = +S.selImg.split(':')[0]; S.selImg = null; const pp = pageOf(pid); if (pp) drawOverlay(pp); }
   else if (k === 'escape') { if (S.selAnnot != null) selectAnnot(null); else if (S.tool !== 'select') setTool('select'); }
   else if (!c && !e.altKey) {
     const m = { v: 'select', t: 'text', e: 'edit', w: 'white', h: 'hl' }[k]; if (m) setTool(m);
@@ -2144,6 +2361,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v25'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v26'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
