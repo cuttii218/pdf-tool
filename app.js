@@ -1401,7 +1401,15 @@ addEventListener('drop', async e => {
   if (!files.length) { toast(all.length ? 'PDF 파일만 열 수 있어요' : '파일을 읽지 못했어요. 열기 버튼을 써 주세요'); console.warn('drop', e.dataTransfer.types, all.map(f => f.name)); return; }
   const hs = await Promise.all(hp);
   const handles = files.map(f => hs.find(h => h && h.kind === 'file' && h.name === f.name) || null);
-  if (!S.pages.length) { await openFile(files[0], handles[0]); if (files.length > 1) appendFiles(files.slice(1)); return; }
+  if (files.length > 1) { // 여러 개를 끌어다 놓으면 합치기 설정 화면
+    if (S.pages.length) {
+      const r = await ask(`${files.length}개 파일을 어떻게 할까요?`, [['취소', null], ['지금 문서 뒤에 붙이기', 'add'], ['새로 합치기', 'merge']]);
+      if (r === 'add') appendFiles(files, afterSel()); else if (r === 'merge') mgOpen(files.sort((x, y) => byName(x.name, y.name)));
+      return;
+    }
+    mgOpen(files.sort((x, y) => byName(x.name, y.name))); return;
+  }
+  if (!S.pages.length) { await openFile(files[0], handles[0]); return; }
   const r = await ask(`${files.length}개 파일을 어떻게 할까요?`, [['취소', null], ['새로 열기', 'open'], ['뒤에 붙이기', 'add']]);
   if (r === 'open') openFile(files[0], handles[0]);
   else if (r === 'add') appendFiles(files, afterSel());
@@ -1508,5 +1516,5 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v14'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v15'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, S, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
