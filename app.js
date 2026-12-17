@@ -486,7 +486,7 @@ function schedulePreview(p) { clearTimeout(pvTimer.get(p.id)); pvTimer.set(p.id,
 async function makePreview(id) {
   const p = pageOf(id); if (!p) return;
   const key = annKey(p), old = S.preview.get(id);
-  if (!p.annots.some(a => a.type === 'text' && a.kind === 'pdf')) {
+  if (!p.annots.some(a => (a.type === 'text' && a.kind === 'pdf') || a.type === 'erase' || a.type === 'img')) {
     if (old) { S.preview.delete(id); old.doc.destroy(); const e = els.get(id); if (e) e.key = ''; drawPage(id); drawOverlay(p); }
     return;
   }
@@ -633,7 +633,8 @@ function drawOverlay(p) {
     } else if (a.type === 'erase') {
       const r = normRect(vp.convertToViewportRectangle(a.rect));
       const d = div('an erase' + (fresh ? ' ghost' : ''), r[0], r[1], r[2] - r[0], r[3] - r[1]); d.dataset.aid = a.id; d.dataset.mode = a.mode;
-      if (S.selAnnot === a.id) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
+      if (S.tool !== 'white') { if (fresh) continue; d.classList.add('passive'); delete d.dataset.aid; }
+      else if (S.selAnnot === a.id) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
       ov.appendChild(d);
     } else if (a.type === 'img') {
       if (!fresh) { const o = normRect(vp.convertToViewportRectangle(a.orig)); ov.appendChild(div('an cover', o[0], o[1], o[2] - o[0], o[3] - o[1])); }
@@ -1246,6 +1247,8 @@ function moveInd(bar) {
 addEventListener('resize', () => moveInd($('tools')));
 function setTool(t) {
   S.tool = t;
+  if (S.selImg) S.selImg = null;
+  if (S.selAnnot != null) { const [, a] = findAnnot(S.selAnnot); if (!a || a.type === 'erase' || t !== 'select' && t !== 'edit') S.selAnnot = null; }
   document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   moveInd($('tools'));
   $('view').className = 'tool-' + t;
@@ -1831,6 +1834,13 @@ async function printImages() {
 }
 
 /* ---------- 도구 메뉴 ---------- */
+// 빈 곳을 누르면 고른 것 풀기
+addEventListener('pointerdown', e => {
+  if (S.selAnnot == null && !S.selImg) return;
+  if (e.target.closest('.an, .imghit, .hd, .xb, .subopts, #top, #side, #tabs, #findbar, .menu, dialog, #status, [contenteditable]')) return;
+  if (S.selImg) { const pid = +S.selImg.split(':')[0]; S.selImg = null; const pp = pageOf(pid); if (pp) drawOverlay(pp); }
+  if (S.selAnnot != null) selectAnnot(null);
+}, true);
 function closeMenus() { $('toolsMenu').hidden = true; $('thMenu').hidden = true; $('bTools').classList.remove('open'); }
 $('bTools').onclick = e => { e.stopPropagation(); const open = $('toolsMenu').hidden; closeMenus(); $('toolsMenu').hidden = !open; $('bTools').classList.toggle('open', open); };
 addEventListener('click', closeMenus);
@@ -2417,6 +2427,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v27'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v28'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
