@@ -442,15 +442,16 @@ async function drawPage(id) {
 /* 글자 선택·복사: 글자가 있는 PDF는 pdf.js 텍스트 레이어, 스캔본은 OCR 결과로 레이어 */
 async function textOf(p) { const k = p.src + ':' + p.idx; if (!S.tc.has(k)) S.tc.set(k, proxy(p).getTextContent()); return S.tc.get(k); }
 async function buildTextLayer(p, e, sc) {
-  const key = sc + '|' + absRot(p) + '|' + p.src + ':' + p.idx + '|' + (S.lines.has(lineKey(p) + '#ocr') || S.lines.has(lineKey(p)) ? 'L' : '');
+  const pv = S.preview.get(p.id), usePv = pv && pv.key === annKey(p); // 고친 뒤에는 고친 결과의 글자로 (지운 글자는 선택 안 됨)
+  const key = sc + '|' + absRot(p) + '|' + p.src + ':' + p.idx + '|' + (S.lines.has(lineKey(p) + '#ocr') || S.lines.has(lineKey(p)) ? 'L' : '') + (usePv ? '|pv' + pv.n : '');
   if (e.tlKey === key) return; e.tlKey = key;
   e.tl?.remove(); e.ocrBtn?.remove(); e.ocrBtn = null;
   const div = document.createElement('div'); div.className = 'textLayer';
   e.pg.insertBefore(div, e.ov); e.tl = div; e.pg.style.setProperty('--scale-factor', sc);
   try {
-    const tc = await textOf(p); if (e.tlKey !== key) return;
-    if (tc.items.some(i => i.str && i.str.trim())) {
-      const vp = proxy(p).getViewport({ scale: sc, rotation: absRot(p) });
+    const tc = usePv ? await (pv.tc ||= pv.proxy.getTextContent()) : await textOf(p); if (e.tlKey !== key) return;
+    if (tc.items.some(i => i.str && i.str.trim()) || (usePv && (await textOf(p)).items.some(i => i.str && i.str.trim()))) {
+      const vp = (usePv ? pv.proxy : proxy(p)).getViewport({ scale: sc, rotation: absRot(p) });
       await new pdfjsLib.TextLayer({ textContentSource: tc, container: div, viewport: vp }).render();
       return;
     }
@@ -490,7 +491,10 @@ async function makePreview(id) {
     if (old) { S.preview.delete(id); old.doc.destroy(); const e = els.get(id); if (e) e.key = ''; drawPage(id); drawOverlay(p); }
     return;
   }
-  if (old && old.key === key) return;
+  if (old && old.key === key) { // 같은 상태로 돌아왔으면 (예: 빈 글자 상자 취소) 미리보기를 다시 보여 줌
+    const e = els.get(id); if (e && !e.key.endsWith('|pv' + old.n)) { e.key = ''; drawPage(id); drawOverlay(p); }
+    return;
+  }
   if (els.get(id)?.pg.querySelector('[contenteditable]')) return;
   try {
     const bytes = await buildPdf([p]);
@@ -2434,6 +2438,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v29'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v30'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
