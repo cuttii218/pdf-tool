@@ -627,8 +627,16 @@ function drawOverlay(p) {
   for (const a of p.annots) {
     if (a.type === 'box' || a.type === 'hl') {
       const r = normRect(vp.convertToViewportRectangle(a.rect));
-      const d = div('an ' + a.type + gh, r[0], r[1], r[2] - r[0], r[3] - r[1]); d.dataset.aid = a.id;
+      const d = div('an ' + a.type + gh, r[0], r[1], r[2] - r[0], r[3] - r[1]); d.dataset.aid = a.id; if (a.color) d.style.setProperty('--hc', a.color);
       if (S.selAnnot === a.id) { d.classList.add('sel'); for (const c of ['tl', 'tr', 'bl', 'br']) { const h = document.createElement('div'); h.className = 'hd ' + c; h.dataset.c = c; d.appendChild(h); } addX(d); }
+      ov.appendChild(d);
+    } else if (a.type === 'pen') {
+      const vpts = a.pts.map(q => vp.convertToViewportPoint(q[0], q[1])), w = a.w * sc;
+      const xs = vpts.map(q => q[0]), ys = vpts.map(q => q[1]);
+      const l = Math.min(...xs) - w / 2, t = Math.min(...ys) - w / 2;
+      const d = div('an pen' + gh, l, t, Math.max(...xs) - l + w / 2, Math.max(...ys) - t + w / 2); d.dataset.aid = a.id;
+      d.innerHTML = penSvg(vpts.map(q => [q[0] - l, q[1] - t]), w, a.color);
+      if (S.selAnnot === a.id) { d.classList.add('sel'); addX(d); }
       ov.appendChild(d);
     } else if (a.type === 'text') {
       if (a.cover && !fresh) { const r = normRect(vp.convertToViewportRectangle(a.cover)); ov.appendChild(div('an cover', r[0], r[1], r[2] - r[0], r[3] - r[1])); }
@@ -645,6 +653,39 @@ function drawOverlay(p) {
   if (S.tool === 'edit') drawHints(p);
   if (S.find) drawFind(p);
 }
+/* ---------- 형광펜 ---------- */
+const HL = (() => { try { return Object.assign({ mode: 'pen', color: '#ffe600', w: 11 }, JSON.parse(localStorage.getItem('pdft-hl') || '{}')); } catch { return { mode: 'pen', color: '#ffe600', w: 11 }; } })();
+function saveHl() { try { localStorage.setItem('pdft-hl', JSON.stringify(HL)); } catch {} }
+function smoothPath(pts) {
+  const f = v => Math.round(v * 100) / 100;
+  if (pts.length < 3) return `M${f(pts[0][0])} ${f(pts[0][1])}` + (pts[1] ? ` L${f(pts[1][0])} ${f(pts[1][1])}` : ` L${f(pts[0][0] + .01)} ${f(pts[0][1])}`);
+  let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;
+  for (let i = 1; i < pts.length - 1; i++) { const m = [(pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2]; d += ` Q${f(pts[i][0])} ${f(pts[i][1])} ${f(m[0])} ${f(m[1])}`; }
+  const l = pts[pts.length - 1]; return d + ` L${f(l[0])} ${f(l[1])}`;
+}
+function penSvg(pts, w, color) {
+  return `<svg width="100%" height="100%" style="overflow:visible"><path d="${smoothPath(pts)}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+function simplifyPts(pts, eps) { // 너무 촘촘한 점 줄이기 (Ramer–Douglas–Peucker)
+  if (pts.length < 3) return pts;
+  const [a, b] = [pts[0], pts[pts.length - 1]]; let mx = 0, at = 0;
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  for (let i = 1; i < pts.length - 1; i++) { const d = Math.abs((b[0] - a[0]) * (a[1] - pts[i][1]) - (a[0] - pts[i][0]) * (b[1] - a[1])) / L; if (d > mx) { mx = d; at = i; } }
+  return mx > eps ? [...simplifyPts(pts.slice(0, at + 1), eps).slice(0, -1), ...simplifyPts(pts.slice(at), eps)] : [a, b];
+}
+function syncHlUi() {
+  for (const [id, v] of [['hlMode', HL.mode], ['hlWidth', String(HL.w)]]) { $(id).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); moveInd($(id)); }
+  $('hlColor').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.c === HL.color));
+  $('hlOpts').classList.toggle('box', HL.mode === 'box');
+  $('hlOpts').style.setProperty('--hc', HL.color);
+}
+$('hlMode').onclick = e => { const b = e.target.closest('button'); if (!b) return; HL.mode = b.dataset.v; saveHl(); syncHlUi(); };
+$('hlWidth').onclick = e => { const b = e.target.closest('button'); if (!b) return; HL.w = +b.dataset.v; saveHl(); syncHlUi(); };
+$('hlColor').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return; HL.color = b.dataset.c; saveHl(); syncHlUi();
+  const [p, a] = S.selAnnot != null ? findAnnot(S.selAnnot) : []; // 고른 형광펜 색도 바꾸기
+  if (a && (a.type === 'pen' || a.type === 'hl')) { change(() => { a.color = HL.color; }); drawOverlay(p); }
+};
 function div(cls, l, t, w, h) {
   const d = document.createElement('div'); d.className = cls;
   Object.assign(d.style, { left: l + 'px', top: t + 'px', width: w + 'px', height: h + 'px' });
@@ -683,9 +724,32 @@ function bindOverlay(ov, pid) {
       const a = { id: uid++, type: 'text', ax, ay, size: +$('fSize').value || 11, color: $('fColor').value, text: '', font: FONTS[$('fFont').value] ? $('fFont').value : 'sans', base: (FONTS[$('fFont').value] || FONTS.sans).base, rot: absRot(p), white: false };
       change(() => p.annots.push(a));
       editText(a.id, true);
+    } else if (S.tool === 'hl' && HL.mode === 'pen') {
+      ev.preventDefault();
+      const live = document.createElement('div'); live.className = 'an pen drawing'; live.style.cssText = 'left:0;top:0;width:100%;height:100%';
+      ov.appendChild(live);
+      const pts = [[x, y]], w = HL.w * sc;
+      const draw = sh => { live.innerHTML = penSvg(sh ? [pts[0], pts[pts.length - 1]] : pts, w, HL.color); };
+      let straight = ev.shiftKey; draw(straight);
+      const move = e2 => {
+        const q = [e2.clientX - rect.left, e2.clientY - rect.top], last = pts[pts.length - 1];
+        straight = e2.shiftKey;
+        if (Math.hypot(q[0] - last[0], q[1] - last[1]) >= 1.5) pts.push(q);
+        else if (straight) pts[pts.length - 1] = q;
+        draw(straight);
+      };
+      const up = () => {
+        removeEventListener('pointermove', move); removeEventListener('pointerup', up); live.remove();
+        let use = straight ? [pts[0], pts[pts.length - 1]] : simplifyPts(pts, 1.2);
+        const len = use.reduce((s, q, i) => i ? s + Math.hypot(q[0] - use[i - 1][0], q[1] - use[i - 1][1]) : 0, 0);
+        if (len < 3) return;
+        const a = { id: uid++, type: 'pen', pts: use.map(q => vp.convertToPdfPoint(q[0], q[1]).map(v => Math.round(v * 100) / 100)), w: HL.w, color: HL.color };
+        change(() => p.annots.push(a));
+      };
+      addEventListener('pointermove', move); addEventListener('pointerup', up);
     } else if (S.tool === 'white' || S.tool === 'hl') {
       ev.preventDefault();
-      const tmp = div('an ' + (S.tool === 'white' ? 'box' : 'hl'), x, y, 0, 0); tmp.style.outline = '1px dashed #2563eb'; ov.appendChild(tmp);
+      const tmp = div('an ' + (S.tool === 'white' ? 'box' : 'hl'), x, y, 0, 0); tmp.style.outline = '1px dashed #2563eb'; if (S.tool === 'hl') tmp.style.setProperty('--hc', HL.color); ov.appendChild(tmp);
       const move = e2 => {
         const x2 = e2.clientX - rect.left, y2 = e2.clientY - rect.top;
         Object.assign(tmp.style, { left: Math.min(x, x2) + 'px', top: Math.min(y, y2) + 'px', width: Math.abs(x2 - x) + 'px', height: Math.abs(y2 - y) + 'px' });
@@ -695,7 +759,7 @@ function bindOverlay(ov, pid) {
         const x2 = e2.clientX - rect.left, y2 = e2.clientY - rect.top;
         if (Math.abs(x2 - x) < 3 || Math.abs(y2 - y) < 3) return;
         const r = normRect([...vp.convertToPdfPoint(x, y), ...vp.convertToPdfPoint(x2, y2)]);
-        const a = { id: uid++, type: S.tool === 'white' ? 'box' : 'hl', rect: r };
+        const a = { id: uid++, type: S.tool === 'white' ? 'box' : 'hl', rect: r }; if (a.type === 'hl') a.color = HL.color;
         change(() => p.annots.push(a)); selectAnnot(a.id);
       };
       addEventListener('pointermove', move); addEventListener('pointerup', up);
@@ -718,7 +782,9 @@ function startDrag(ev, p, aid, corner, done) {
     moved = true;
     if (!pushed) { S.undo.push(snapshot()); S.redo = []; pushed = true; }
     const shift = (px, py) => { const [vx, vy] = vp.convertToViewportPoint(px, py); return vp.convertToPdfPoint(vx + dx, vy + dy); };
-    if (a.type === 'text') {
+    if (a.type === 'pen') {
+      a.pts = orig.pts.map(q => shift(q[0], q[1]));
+    } else if (a.type === 'text') {
       [a.ax, a.ay] = shift(orig.ax, orig.ay); // 지울 자리(cover)는 그대로 두고 새 글자만 이동
     } else if (corner) {
       const v = normRect(vp.convertToViewportRectangle(orig.rect));
@@ -978,6 +1044,7 @@ function setTool(t) {
   moveInd($('tools'));
   $('view').className = 'tool-' + t;
   $('textOpts').classList.toggle('act', t === 'text' || t === 'edit');
+  $('hlOpts').classList.toggle('act', t === 'hl'); if (t === 'hl') requestAnimationFrame(syncHlUi);
   for (const p of S.pages) { drawOverlay(p); const e = els.get(p.id); if (e) t === 'edit' ? hintObs.observe(e.pg) : hintObs.unobserve(e.pg); }
   if (t === 'edit') localFontList();
   if (t === 'edit') toast('점선 상자를 누르면 고칠 수 있어요. 오른쪽 클릭하면 단어별로 나눠요.', 4000);
@@ -1377,7 +1444,9 @@ async function buildPdf(list) {
     for (const a of p.annots) {
       if (a.type === 'box' || a.type === 'hl') {
         const [x0, y0, x1, y1] = a.rect;
-        pg.drawRectangle({ x: x0, y: y0, width: x1 - x0, height: y1 - y0, color: a.type === 'box' ? rgb(1, 1, 1) : rgb(1, 0.9, 0), opacity: a.type === 'hl' ? 0.4 : 1, blendMode: a.type === 'hl' ? 'Multiply' : undefined });
+        pg.drawRectangle({ x: x0, y: y0, width: x1 - x0, height: y1 - y0, color: a.type === 'box' ? rgb(1, 1, 1) : hexRgb(a.color || '#ffe600'), opacity: a.type === 'hl' ? 0.45 : 1, blendMode: a.type === 'hl' ? 'Multiply' : undefined });
+      } else if (a.type === 'pen') {
+        pg.drawSvgPath(smoothPath(a.pts.map(q => [q[0], -q[1]])), { x: 0, y: 0, borderColor: hexRgb(a.color), borderWidth: a.w, borderOpacity: 0.45, borderLineCap: PDFLib.LineCapStyle.Round, blendMode: 'Multiply' });
       } else if (a.type === 'text') {
         const font = fonts[fontOf(a)], fb = FONTS[fontOf(a)].base;
         const v1 = vpOf(p, 1, a.rot);
@@ -2075,6 +2144,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v24'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v25'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));

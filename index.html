@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#1f2a44">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=24">
+<link rel="stylesheet" href="app.css?v=25">
 </head>
 <body>
 <header id="top">
@@ -45,14 +45,6 @@
     <div class="zoom"><button id="bZo" title="축소"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8"/></svg></button><button id="bZoom" title="폭 맞춤">100%</button><button id="bZi" title="확대"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v8M4 8h8"/></svg></button></div>
   </div>
 </header>
-<div id="textOpts">
-  <span class="to-lb">글자</span>
-  <select id="fUnit" title="고치기 단위 (점선 상자 오른쪽 클릭으로 한 줄씩 바꿀 수도 있어요)"><option value="line">줄 단위</option><option value="word">단어 단위</option></select>
-  <select id="fFont" title="글꼴"><option value="sans">고딕</option><option value="serif">명조</option></select>
-  <label class="sz" title="글자 크기"><input id="fSize" type="number" min="4" max="96" step="0.5" value="11"><span>pt</span></label>
-  <input id="fColor" type="color" value="#000000" title="글자 색">
-  <button id="bOcr" title="이 페이지를 OCR로 다시 인식">OCR 다시</button>
-</div>
 <nav id="tabs" hidden></nav>
 <main id="wrap">
   <aside id="side">
@@ -64,6 +56,23 @@
     </div>
     <div id="thumbs"></div>
   </aside>
+  <div id="hlOpts" class="subopts">
+  <span class="to-lb">형광펜</span>
+  <div class="seg mini" id="hlMode"><span class="ind"></span><button data-v="pen" class="on" title="자유롭게 그리기 (Shift: 곧은 줄)"><svg class="ic" viewBox="0 0 16 16"><path d="M2.5 11c2-3 3.5-4 5-2.5s3 .5 6-4"/></svg>펜</button><button data-v="box" title="네모로 칠하기"><svg class="ic" viewBox="0 0 16 16"><rect x="2.5" y="5" width="11" height="6" rx="1"/></svg>상자</button></div>
+  <span class="sep"></span>
+  <div class="swatches" id="hlColor"><button data-c="#ffe600" title="노랑" style="--c:#ffe600"></button><button data-c="#7ee06b" title="초록" style="--c:#7ee06b"></button><button data-c="#ff8fcf" title="분홍" style="--c:#ff8fcf"></button><button data-c="#79c6ff" title="하늘" style="--c:#79c6ff"></button><button data-c="#ffb04d" title="주황" style="--c:#ffb04d"></button></div>
+  <span class="sep pw"></span>
+  <div class="seg mini pw" id="hlWidth"><span class="ind"></span><button data-v="6" title="가늘게"><i style="height:3px"></i></button><button data-v="11" class="on" title="보통"><i style="height:6px"></i></button><button data-v="18" title="굵게"><i style="height:9px"></i></button></div>
+  <span class="tip pw">Shift 누르고 그리면 곧은 줄</span>
+</div>
+<div id="textOpts" class="subopts">
+  <span class="to-lb">글자</span>
+  <select id="fUnit" title="고치기 단위 (점선 상자 오른쪽 클릭으로 한 줄씩 바꿀 수도 있어요)"><option value="line">줄 단위</option><option value="word">단어 단위</option></select>
+  <select id="fFont" title="글꼴"><option value="sans">고딕</option><option value="serif">명조</option></select>
+  <label class="sz" title="글자 크기"><input id="fSize" type="number" min="4" max="96" step="0.5" value="11"><span>pt</span></label>
+  <input id="fColor" type="color" value="#000000" title="글자 색">
+  <button id="bOcr" title="이 페이지를 OCR로 다시 인식">OCR 다시</button>
+</div>
   <div id="findbar" hidden><input id="fq" placeholder="찾을 글자" spellcheck="false"><span id="fcount"></span><button id="fprev" title="이전 (Shift+Enter)">▲</button><button id="fnext" title="다음 (Enter)">▼</button><button id="fclose" title="닫기 (Esc)">×</button></div>
   <section id="view">
     <div id="empty">
@@ -150,6 +159,6 @@
 <div id="printArea"></div>
 <script src="lib/pdf-lib.min.js"></script>
 <script src="lib/fontkit.umd.min.js"></script>
-<script type="module" src="app.js?v=24"></script>
+<script type="module" src="app.js?v=25"></script>
 </body>
 </html>
