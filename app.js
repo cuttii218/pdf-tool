@@ -400,8 +400,8 @@ function refresh() {
       pg.append(cv, ov); e = { pg, cv, ov, key: '' }; els.set(p.id, e); io.observe(pg);
       bindOverlay(ov, p.id);
     }
-    const vp = vpOf(p, sc);
-    e.pg.style.width = vp.width + 'px'; e.pg.style.height = vp.height + 'px';
+    const px = pagePx(p, sc);
+    e.pg.style.width = px.w / px.dpr + 'px'; e.pg.style.height = px.h / px.dpr + 'px';
     box.appendChild(e.pg);
     let t = thumbs.get(p.id);
     if (!t) {
@@ -414,9 +414,92 @@ function refresh() {
     tb.appendChild(t.el);
     if (t.key && t.key !== String(absRot(p))) drawThumb(p.id);
   });
+  snapPages();
   for (const p of S.pages) { drawOverlay(p); if (isVisible(els.get(p.id).pg)) drawPage(p.id); }
   $('empty').classList.toggle('hide', S.pages.length > 0);
   updateCur(); updateButtons();
+}
+/* 어느 배율에서나 또렷하게: 페이지 크기와 위치를 모니터의 실제 픽셀에 딱 맞춤
+   (소수점 크기로 두면 브라우저가 그림을 다시 늘려 그려서 흐려짐) */
+function pagePx(p, sc) {
+  const dpr = window.devicePixelRatio || 1, vp = vpOf(p, sc);
+  return { dpr, w: Math.max(1, Math.round(vp.width * dpr)), h: Math.max(1, Math.round(vp.height * dpr)) };
+}
+function snapPages() {
+  const dpr = window.devicePixelRatio || 1, v = $('view'), list = [];
+  v.style.marginLeft = v.style.marginTop = '0px'; // 스크롤 영역 자체도 픽셀에 맞춤
+  const o = v.getBoundingClientRect(), up = q => (Math.ceil(q * dpr - .02) / dpr - q) + 'px';
+  v.style.marginLeft = up(o.left); v.style.marginTop = up(o.top);
+  for (const e of els.values()) { e.pg.style.left = e.pg.style.top = '0px'; }
+  for (const e of els.values()) { const r = e.pg.getBoundingClientRect(); list.push([e, r.left + v.scrollLeft, r.top + v.scrollTop]); }
+  for (const [e, x, y] of list) { e.pg.style.left = Math.round(x * dpr) / dpr - x + 'px'; e.pg.style.top = Math.round(y * dpr) / dpr - y + 'px'; }
+}
+// 창 크기가 바뀌거나, 배율이 다른 모니터로 옮기면 다시 맞춤
+let lastDpr = window.devicePixelRatio;
+addEventListener('resize', () => {
+  if (devicePixelRatio !== lastDpr) { lastDpr = devicePixelRatio; if (S.pages.length) refresh(); } else snapPages();
+});
+/* 얇은 가로·세로 선(표 선)이 두 픽셀에 걸쳐 번지지 않게, 화면에 그릴 때만 픽셀에 맞춤. 저장·인쇄에는 영향 없음 */
+function crispLines(ctx) {
+  const MAXT = 3, P = CanvasRenderingContext2D.prototype;
+  let subs = [], cur = null, ok = true, M = null, prev = null;
+  const pt = (x, y) => [M.a * x + M.c * y + M.e, M.b * x + M.d * y + M.f];
+  const wrap = (n, f) => { ctx[n] = function (...a) { f(...a); return P[n].apply(this, a); }; };
+  wrap('beginPath', () => { subs = []; cur = null; ok = true; });
+  wrap('moveTo', (x, y) => { if (!ok) return; if (subs.length > 3000) { ok = false; return; } M = ctx.getTransform(); cur = { p: [pt(x, y)], z: false }; subs.push(cur); });
+  wrap('lineTo', (x, y) => { if (!ok) return; if (!cur || cur.p.length > 5) { ok = false; return; } cur.p.push(pt(x, y)); });
+  wrap('closePath', () => { if (cur) cur.z = true; });
+  for (const n of ['bezierCurveTo', 'quadraticCurveTo', 'arc', 'arcTo', 'ellipse', 'rect', 'roundRect']) wrap(n, () => { ok = false; });
+  const flat = (a, b) => Math.abs(a[0] - b[0]) < .02 || Math.abs(a[1] - b[1]) < .02;
+  const usable = style => ok && subs.length && typeof style === 'string' && ctx.globalAlpha === 1;
+  const paint = (rects, style) => {
+    P.save.call(ctx); P.setTransform.call(ctx, 1, 0, 0, 1, 0, 0); ctx.fillStyle = style;
+    for (const r of rects) P.fillRect.call(ctx, r[0], r[1], r[2], r[3]);
+    P.restore.call(ctx);
+  };
+  ctx.fill = function (...a) {
+    if (!a.some(x => x instanceof Path2D) && usable(ctx.fillStyle)) {
+      const out = []; let pv = prev;
+      for (const s of subs) {
+        const q = s.p; if (q.length < 4 || q.length > 5 || (q.length === 5 && Math.hypot(q[4][0] - q[0][0], q[4][1] - q[0][1]) > .02)) { out.length = 0; break; }
+        if (![0, 1, 2, 3].every(i => flat(q[i], q[(i + 1) % 4]))) { out.length = 0; break; }
+        const xs = q.map(v => v[0]), ys = q.map(v => v[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+        const w = x1 - x0, h = y1 - y0, hz = h <= w, t = hz ? h : w; if (t > MAXT || (hz ? w : h) < 4) { out.length = 0; break; }
+        const a0 = hz ? y0 : x0, T = Math.max(1, Math.round(t));
+        let at = Math.round(a0 + t / 2 - T / 2);
+        let end = at + T;
+        if (pv && pv.hz === hz && Math.abs(pv.b - a0) < .05) { at = pv.end; end = Math.max(at, Math.round(a0 + t)); } // 맞붙은 얇은 띠(그라데이션)는 틈이 안 생기게
+        pv = { hz, b: a0 + t, end };
+        const l0 = Math.round(hz ? x0 : y0), l1 = Math.round(hz ? x1 : y1);
+        out.push(hz ? [l0, at, l1 - l0, end - at] : [at, l0, end - at, l1 - l0]);
+      }
+      if (out.length === subs.length) { prev = pv; paint(out, ctx.fillStyle); return; }
+    }
+    prev = null; return P.fill.apply(this, a);
+  };
+  ctx.stroke = function (...a) {
+    if (!a.length && usable(ctx.strokeStyle) && !ctx.getLineDash().length) {
+      const m = ctx.getTransform(), lw = ctx.lineWidth, tv = lw * Math.max(Math.abs(m.b), Math.abs(m.d)), th = lw * Math.max(Math.abs(m.a), Math.abs(m.c));
+      if (tv <= MAXT && th <= MAXT && (Math.abs(m.b) + Math.abs(m.c) < 1e-6 || Math.abs(m.a) + Math.abs(m.d) < 1e-6)) {
+        const out = []; let good = true;
+        for (const s of subs) {
+          const q = s.z ? [...s.p, s.p[0]] : s.p; if (q.length < 2) continue;
+          for (let i = 1; i < q.length && good; i++) {
+            const [A, B] = [q[i - 1], q[i]]; if (!flat(A, B)) { good = false; break; }
+            const hz = Math.abs(A[1] - B[1]) < .02, t = hz ? tv : th, T = Math.max(1, Math.round(t));
+            const ext = ctx.lineCap !== 'butt' || q.length > 2 ? (hz ? th : tv) / 2 : 0;
+            const c = hz ? (A[1] + B[1]) / 2 : (A[0] + B[0]) / 2, at = Math.round(c - T / 2);
+            const k = hz ? 0 : 1, l0 = Math.round(Math.min(A[k], B[k]) - ext), l1 = Math.round(Math.max(A[k], B[k]) + ext);
+            if (l1 > l0) out.push(hz ? [l0, at, l1 - l0, T] : [at, l0, T, l1 - l0]);
+          }
+          if (!good) break;
+        }
+        if (good && out.length) { paint(out, ctx.strokeStyle); return; }
+      }
+    }
+    return P.stroke.apply(this, a);
+  };
+  return ctx;
 }
 function isVisible(el) {
   const v = $('view').getBoundingClientRect(), r = el.getBoundingClientRect();
@@ -425,15 +508,15 @@ function isVisible(el) {
 async function drawPage(id) {
   const p = S.pages.find(x => x.id === id), e = els.get(id); if (!p || !e) return;
   const pv = S.preview.get(id), usePv = pv && pv.key === annKey(p);
-  const sc = scale(), key = sc + '|' + absRot(p) + '|' + p.src + ':' + p.idx + (usePv ? '|pv' + pv.n : '');
+  const sc = scale(), px = pagePx(p, sc), key = sc + '|' + px.dpr + '|' + absRot(p) + '|' + p.src + ':' + p.idx + (usePv ? '|pv' + pv.n : '');
   if (e.key === key) return; e.key = key;
   buildTextLayer(p, e, sc);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const pr = usePv ? pv.proxy : proxy(p);
-  const vp = pr.getViewport({ scale: sc * dpr, rotation: absRot(p) });
-  const cv = document.createElement('canvas'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
+  const k = Math.min(1, Math.sqrt(9e7 / (px.w * px.h))); // 아주 크게 확대했을 때만 메모리 한도로 낮춤
+  const vp = pr.getViewport({ scale: sc * px.dpr * k, rotation: absRot(p) });
+  const cv = document.createElement('canvas'); cv.width = Math.round(px.w * k); cv.height = Math.round(px.h * k);
   if (e.task) { try { e.task.cancel(); } catch {} }
-  const task = pr.render({ canvasContext: cv.getContext('2d'), viewport: vp });
+  const task = pr.render({ canvasContext: crispLines(cv.getContext('2d')), viewport: vp });
   e.task = task;
   try { await task.promise; } catch (err) { if (err?.name !== 'RenderingCancelledException') console.error(err); return; }
   if (e.key !== key) return;
@@ -2438,6 +2521,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v31'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v32'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
