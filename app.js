@@ -14,6 +14,7 @@ const $ = id => document.getElementById(id);
 // 탭마다 문서 상태를 따로 가짐. 도구 선택·글꼴은 모든 탭이 공유
 const G = { tool: 'select', fontBytes: {} };
 const DOCS = []; let docSeq = 0;
+const GRP_RUN = Date.now().toString(36); // 복구할 때 같은 그룹이었는지 알아보는 표시
 function newDoc() {
   const d = {
     id: ++docSeq, sources: [], pages: [], name: '', handle: null, zoom: 1,
@@ -78,7 +79,7 @@ function scheduleAuto(d) {
 async function autoSave(d) {
   try {
     if (!DOCS.includes(d) || !d.dirty || !d.pages.length) { await idb('readwrite', s => s.delete(d.autoKey)); return; }
-    await idb('readwrite', s => s.put({ name: d.name, t: Date.now(), handle: d.handle || null, zoom: d.zoom,
+    await idb('readwrite', s => s.put({ name: d.name, t: Date.now(), handle: d.handle || null, zoom: d.zoom, grp: d.grp && GROUPS.has(d.grp) ? { id: GRP_RUN + ':' + d.grp, name: GROUPS.get(d.grp).name, color: GROUPS.get(d.grp).color } : null,
       sources: d.sources.map(x => ({ name: x.name, bytes: x.bytes })), pages: JSON.parse(JSON.stringify(d.pages)) }, d.autoKey));
   } catch (e) { console.warn('자동 보관 실패', e); }
 }
@@ -94,10 +95,12 @@ async function checkRecovery() {
   const r = await ask(`저장하지 않고 닫힌 작업이 ${recs.length}개 있어요.\n${list}\n\n복구할까요?`, [['버리기', 'drop'], ['나중에', null], ['복구', 'ok']]);
   if (r === 'drop') { for (const [k] of recs) await idb('readwrite', s => s.delete(k)).catch(() => {}); return; }
   if (r !== 'ok') return;
+  const gmap = new Map();
   for (const [k, rec] of recs) {
     try {
       if (S.pages.length) switchDoc(newDoc());
       S.autoKey = k;
+      if (rec.grp) { if (!gmap.has(rec.grp.id)) gmap.set(rec.grp.id, newGroup(rec.grp.name, rec.grp.color)); S.grp = gmap.get(rec.grp.id); }
       for (const src of rec.sources) await loadSource(src.bytes, src.name);
       for (const p of rec.pages) { uid = Math.max(uid, p.id + 1); for (const a of p.annots || []) uid = Math.max(uid, (a.id || 0) + 1); }
       S.pages = rec.pages; S.name = rec.name; S.handle = rec.handle || null; S.zoom = rec.zoom || 1; S.dirty = true;
@@ -360,23 +363,196 @@ async function closeDoc(d, force) {
   renderTabs();
 }
 function switchDocAfterClose(d) { S = { box: null }; switchDoc(d); }
+/* 탭 그룹: 문서의 grp가 같은 것끼리 항상 붙어 있음 */
+const GROUPS = new Map(); let grpSeq = 0, tabDrag = null, tabSel = new Set();
+const GRP_COLORS = [['#2563eb', '파랑'], ['#0d9488', '청록'], ['#15803d', '초록'], ['#b45309', '주황'], ['#dc2626', '빨강'], ['#7c3aed', '보라'], ['#64748b', '회색']];
+const membersOf = g => DOCS.filter(d => d.grp === g);
+function newGroup(name = '', color) {
+  const used = new Set([...GROUPS.values()].map(g => g.color));
+  const id = ++grpSeq; GROUPS.set(id, { name, color: color || (GRP_COLORS.find(c => !used.has(c[0])) || GRP_COLORS[grpSeq % GRP_COLORS.length])[0], fold: false });
+  return id;
+}
+function setDocs(list) { DOCS.splice(0, DOCS.length, ...list); }
+function tidyGroups() { // 빈 그룹은 없애고, 같은 그룹은 처음 나온 자리로 모음
+  for (const id of [...GROUPS.keys()]) if (!membersOf(id).length) GROUPS.delete(id);
+  const out = [], seen = new Set();
+  for (const d of DOCS) { if (seen.has(d)) continue; for (const x of d.grp ? membersOf(d.grp) : [d]) { out.push(x); seen.add(x); } }
+  if (out.some((d, k) => d !== DOCS[k])) setDocs(out);
+}
+function groupTabs(list, g) { // 고른 탭들을 그룹 g 끝에 넣기
+  const rest = DOCS.filter(d => !list.includes(d)), last = rest.findLastIndex(d => d.grp === g);
+  const at = last >= 0 ? last + 1 : DOCS.slice(0, DOCS.indexOf(list[0])).filter(d => !list.includes(d)).length;
+  for (const d of list) { d.grp = g; if (d.dirty) scheduleAuto(d); }
+  setDocs([...rest.slice(0, at), ...list, ...rest.slice(at)]);
+}
+function ungroupTabs(list) { // 그룹에서 빼면 그 그룹 바로 뒤로
+  for (const d of list) {
+    if (!d.grp) continue; const rest = DOCS.filter(x => x !== d), last = rest.findLastIndex(x => x.grp === d.grp);
+    const at = last >= 0 ? last + 1 : DOCS.indexOf(d); d.grp = null; if (d.dirty) scheduleAuto(d);
+    setDocs([...rest.slice(0, at), d, ...rest.slice(at)]);
+  }
+}
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
+function tabRects() { const m = new Map(); for (const el of $('tabs').querySelectorAll('[data-k]')) m.set(el.dataset.k, el.getBoundingClientRect().left); return m; }
+function slideTabs(before) { // 예전 자리에서 새 자리로 미끄러지게
+  if (calm.matches) return;
+  for (const el of $('tabs').querySelectorAll('[data-k]')) {
+    const o = before.get(el.dataset.k);
+    if (o === undefined) { el.animate([{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.32,.72,0,1)' }); continue; }
+    const dx = o - el.getBoundingClientRect().left;
+    if (Math.abs(dx) > 1) el.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.32,.72,0,1)' });
+  }
+}
+function changeTabs(fn) { const b = tabRects(); fn(); renderTabs(); slideTabs(b); }
+function toggleFold(id) { changeTabs(() => { const g = GROUPS.get(id); if (g) g.fold = !g.fold; }); }
+let lastTab = null;
 function renderTabs() {
-  const bar = $('tabs'); bar.innerHTML = '';
+  if (tabDrag) { tabDrag.stale = true; return; } // 끄는 중에는 다시 그리지 않음
+  tidyGroups(); for (const d of tabSel) if (!DOCS.includes(d)) tabSel.delete(d);
+  const bar = $('tabs'), wasHidden = bar.hidden;
   const show = DOCS.length > 1 || DOCS.some(d => d.pages.length);
-  bar.hidden = !show; if (!show) return;
+  bar.hidden = !show; if (bar.hidden !== wasHidden) snapPages();
+  if (!show) { bar.replaceChildren(); return; }
+  const list = []; let pg = null;
   for (const d of DOCS) {
-    const t = document.createElement('div'); t.className = 'tab' + (d === S ? ' on' : '');
+    const g = d.grp && GROUPS.get(d.grp);
+    if (g && d.grp !== pg) list.push(groupChip(d.grp, g));
+    pg = g ? d.grp : null;
+    if (g && g.fold && d !== S) continue; // 접힌 그룹은 보고 있는 탭만 남김
+    const t = document.createElement('div'); t.className = 'tab' + (d === S ? ' on' : '') + (tabSel.has(d) ? ' multi' : '') + (g ? ' ing' : ''); t.dataset.k = 'd' + d.id;
+    if (g) t.style.setProperty('--gc', g.color);
     const n = document.createElement('span'); n.className = 'tn'; n.textContent = (d.dirty ? '• ' : '') + (d.name || '새 문서');
     t.title = d.name ? d.name + '.pdf' : '새 문서';
     const x = document.createElement('button'); x.className = 'tx'; x.textContent = '×'; x.title = '탭 닫기';
     x.onclick = e => { e.stopPropagation(); closeDoc(d); };
-    t.onclick = () => switchDoc(d);
+    t.onpointerdown = e => {
+      if (e.button !== 0 || e.target === x) return;
+      e.preventDefault(); document.activeElement?.blur(); closeMenus();
+      if (e.ctrlKey) { if (!tabSel.size) tabSel.add(S); if (tabSel.has(d) && d !== S) tabSel.delete(d); else tabSel.add(d); renderTabs(); return; }
+      tabSel.clear(); if (d !== S) switchDoc(d); else renderTabs();
+      startTabDrag(e, 'd' + d.id);
+    };
     t.onauxclick = e => { if (e.button === 1) { e.preventDefault(); closeDoc(d); } };
-    t.append(n, x); bar.appendChild(t);
+    t.oncontextmenu = e => { e.preventDefault(); openTabMenu(e, d); };
+    t.append(n, x); list.push(t);
   }
   const plus = document.createElement('button'); plus.className = 'tplus'; plus.textContent = '+'; plus.title = '파일 열기';
-  plus.onclick = () => pickOpen(); bar.appendChild(plus);
+  plus.onclick = () => pickOpen(); list.push(plus);
+  bar.replaceChildren(...list);
+  if (lastTab !== S.id + '|' + S.name) { lastTab = S.id + '|' + S.name; bar.querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 }
+function groupChip(id, g) {
+  const c = document.createElement('div'), cnt = membersOf(id).length;
+  c.className = 'gchip' + (g.fold ? ' fold' : '') + (g.name ? '' : ' noname'); c.dataset.k = 'g' + id; c.style.setProperty('--gc', g.color);
+  const n = document.createElement('span'); n.textContent = g.name; c.append(n);
+  if (g.fold) { const b = document.createElement('b'); b.textContent = cnt; c.append(b); }
+  c.title = `${g.name || '이름 없는 그룹'} (${cnt}개)\n누르면 ${g.fold ? '펼치기' : '접기'} · 끌면 그룹째 옮기기 · 오른쪽 클릭: 이름·색`;
+  c.onpointerdown = e => { if (e.button !== 0) return; e.preventDefault(); closeMenus(); startTabDrag(e, 'g' + id, () => toggleFold(id)); };
+  c.oncontextmenu = e => { e.preventDefault(); openGroupMenu(id, e.clientX, e.clientY); };
+  return c;
+}
+$('tabs').addEventListener('wheel', e => { if (!e.ctrlKey && e.deltaY) { $('tabs').scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+
+/* 탭·그룹 끌어서 옮기기 */
+function startTabDrag(ev, key, onTap) {
+  const bar = $('tabs'), x0 = ev.clientX; let on = false, items, me, mine, from, to, grp, raf = 0, px = x0, sl0;
+  const isG = key[0] === 'g', gid = isG ? +key.slice(1) : null, doc = isG ? null : DOCS.find(d => 'd' + d.id === key);
+  const kGrp = k => k[0] === 'g' ? +k.slice(1) : DOCS.find(d => 'd' + d.id === k)?.grp || null;
+  const begin = () => {
+    on = true; sl0 = bar.scrollLeft; tabDrag = {};
+    items = [...bar.querySelectorAll('[data-k]')].map(el => ({ el, k: el.dataset.k, l: el.offsetLeft, w: el.offsetWidth, g: kGrp(el.dataset.k) }));
+    mine = items.filter(i => i.k === key || (isG && i.g === gid)); me = mine[0]; from = items.indexOf(me);
+    items = items.filter(i => !mine.includes(i));
+    bar.classList.add('moving'); document.body.classList.add('dragging'); for (const m of mine) m.el.classList.add('drag');
+    raf = requestAnimationFrame(edge);
+  };
+  const edge = () => { // 탭이 많을 때 끝으로 끌면 옆으로 넘김
+    const r = bar.getBoundingClientRect(), v = px < r.left + 28 ? -8 : px > r.right - 28 ? 8 : 0;
+    if (v) { const b = bar.scrollLeft; bar.scrollLeft += v; if (bar.scrollLeft !== b) place(); }
+    raf = requestAnimationFrame(edge);
+  };
+  const place = () => {
+    const last = mine[mine.length - 1], w = last.l + last.w - me.l, gap = 2;
+    const end = Math.max(last.l + last.w, ...items.map(i => i.l + i.w)); // 줄 끝을 조금만 넘게
+    const dx = Math.max(-me.l + 4, Math.min(end - last.l - last.w + 40, px - x0 + bar.scrollLeft - sl0));
+    const L = me.l + dx, R = L + w;
+    to = items.filter((i, n) => n < from ? L >= i.l + i.w / 2 : R > i.l + i.w / 2).length;
+    const P = () => items[to - 1], N = () => items[to];
+    if (isG) { // 그룹은 다른 그룹 한가운데로 못 들어감
+      if (P() && N() && P().g && P().g === N().g) {
+        const same = items.filter(i => i.g === P().g), a = items.indexOf(same[0]), b = items.indexOf(same[same.length - 1]) + 1; to = to - a < b - to ? a : b;
+      }
+    } else {
+      const p = P(), n = N(), prevEnd = p ? p.l + p.w + (items.indexOf(p) >= from ? -(w + gap) : 0) : 0, over = L - prevEnd > 34;
+      if (p && p.g && n && n.g === p.g) grp = p.g;
+      else if (p && p.g && p.k[0] === 'g' && !GROUPS.get(p.g).fold) grp = over ? null : p.g;
+      else if (p && p.g && doc.grp === p.g) grp = over ? null : p.g;
+      else grp = null;
+      const g = grp && GROUPS.get(grp); me.el.classList.toggle('ing', !!g); if (g) me.el.style.setProperty('--gc', g.color);
+    }
+    items.forEach((i, n) => { const s = n < from && n >= to ? w + gap : n >= from && n < to ? -(w + gap) : 0; i.el.style.transform = s ? `translateX(${s}px)` : ''; });
+    for (const m of mine) m.el.style.transform = `translateX(${dx}px)`;
+  };
+  const move = e => { px = e.clientX; if (!on) { if (Math.abs(px - x0) < 5) return; begin(); } place(); };
+  const finish = keep => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel); removeEventListener('keydown', esc, true); removeEventListener('blur', cancel);
+    if (!on) return;
+    cancelAnimationFrame(raf); const b = tabRects(); tabDrag = null; bar.classList.remove('moving'); document.body.classList.remove('dragging');
+    if (keep) {
+      const seq = [...items.slice(0, to), ...mine, ...items.slice(to)], shown = new Set(seq.filter(i => i.k[0] === 'd').map(i => +i.k.slice(1))), out = [];
+      if (doc && doc.grp !== grp) { doc.grp = grp; if (doc.dirty) scheduleAuto(doc); }
+      for (const i of seq) {
+        if (i.k[0] === 'd') out.push(DOCS.find(d => 'd' + d.id === i.k));
+        else out.push(...membersOf(i.g).filter(d => !shown.has(d.id))); // 접혀서 안 보이는 탭도 같이
+      }
+      const uniq = [...new Set(out)]; if (uniq.length === DOCS.length) setDocs(uniq);
+    }
+    renderTabs(); slideTabs(b);
+  };
+  const up = () => { const tap = !on; finish(true); if (tap && onTap) onTap(); };
+  const cancel = () => finish(false);
+  const esc = e => { if (e.key === 'Escape' && on) { e.preventDefault(); e.stopPropagation(); cancel(); } };
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel); addEventListener('keydown', esc, true); addEventListener('blur', cancel);
+}
+
+/* 탭·그룹 오른쪽 클릭 메뉴 */
+function menuAt(m, x, y) { m.hidden = false; m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px'; }
+function fillMenu(m, rows) {
+  m.replaceChildren(...rows.filter(Boolean).map(r => {
+    if (r === '-') return document.createElement('hr');
+    const b = document.createElement('button'); if (r.danger) b.className = 'danger';
+    const s = document.createElement('span'); s.className = 'mi'; if (r.color) { const i = document.createElement('i'); i.style.background = r.color; s.append(i); }
+    s.append(r.t); b.append(s); b.onclick = e => { e.stopPropagation(); closeMenus(); r.f(); }; return b;
+  }));
+}
+async function closeMany(list) { for (const d of list) { await closeDoc(d); if (DOCS.includes(d)) return; } }
+function openTabMenu(e, d) {
+  closeMenus(); if (!tabSel.has(d)) { tabSel.clear(); renderTabs(); }
+  const list = tabSel.size > 1 ? DOCS.filter(x => tabSel.has(x)) : [d], many = list.length > 1 ? `탭 ${list.length}개` : '';
+  const done = f => () => { changeTabs(() => { f(); tabSel.clear(); }); };
+  const others = DOCS.filter(x => !list.includes(x)), x = e.clientX, y = e.clientY;
+  fillMenu($('tabMenu'), [
+    { t: many ? `${many}를 새 그룹으로` : '새 그룹 만들기', f: () => { const g = newGroup(); done(() => groupTabs(list, g))(); const r = $('tabs').querySelector(`[data-k="g${g}"]`)?.getBoundingClientRect(); openGroupMenu(g, r ? r.left : x, r ? r.bottom + 6 : y); } },
+    ...[...GROUPS].filter(([id]) => !list.every(q => q.grp === id)).map(([id, g]) => ({ t: `'${g.name || '이름 없는 그룹'}'에 넣기`, color: g.color, f: done(() => groupTabs(list, id)) })),
+    list.some(q => q.grp) && { t: '그룹에서 빼기', f: done(() => ungroupTabs(list)) },
+    '-',
+    { t: many ? `${many} 닫기` : '탭 닫기', f: () => closeMany(list) },
+    others.length && { t: '다른 탭 모두 닫기', f: () => closeMany(others) },
+  ]);
+  menuAt($('tabMenu'), x, y);
+}
+function openGroupMenu(id, x, y) {
+  closeMenus(); const g = GROUPS.get(id), m = $('grpMenu'); if (!g) return;
+  fillMenu(m, ['-', { t: g.fold ? '펼치기' : '접기', f: () => toggleFold(id) }, { t: '그룹 풀기', f: () => changeTabs(() => { for (const d of membersOf(id)) d.grp = null; }) }, { t: '그룹 탭 모두 닫기', danger: true, f: () => closeMany(membersOf(id)) }]);
+  const inp = document.createElement('input'); inp.type = 'text'; inp.value = g.name; inp.placeholder = '그룹 이름'; inp.maxLength = 40;
+  const save = () => { for (const d of membersOf(id)) if (d.dirty) scheduleAuto(d); };
+  inp.oninput = () => { g.name = inp.value.trim(); renderTabs(); save(); };
+  inp.onkeydown = e => { e.stopPropagation(); if (e.isComposing) return; if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); closeMenus(); } };
+  const sw = document.createElement('div'); sw.className = 'swatches';
+  for (const [c, n] of GRP_COLORS) { const b = document.createElement('button'); b.title = n; b.style.setProperty('--c', c); b.classList.toggle('on', c === g.color); b.onclick = () => { g.color = c; for (const q of sw.children) q.classList.toggle('on', q === b); renderTabs(); save(); }; sw.append(b); }
+  m.prepend(inp, sw); menuAt(m, x, y); inp.focus(); inp.select();
+}
+$('grpMenu').addEventListener('click', e => e.stopPropagation());
 
 /* ---------- 화면 그리기 ---------- */
 const io = new IntersectionObserver(ents => {
@@ -1935,7 +2111,7 @@ addEventListener('pointerdown', e => {
   if (S.selImg) { const pid = +S.selImg.split(':')[0]; S.selImg = null; const pp = pageOf(pid); if (pp) drawOverlay(pp); }
   if (S.selAnnot != null) selectAnnot(null);
 }, true);
-function closeMenus() { $('toolsMenu').hidden = true; $('thMenu').hidden = true; $('bTools').classList.remove('open'); }
+function closeMenus() { $('toolsMenu').hidden = true; $('thMenu').hidden = true; $('tabMenu').hidden = true; $('grpMenu').hidden = true; $('bTools').classList.remove('open'); }
 $('bTools').onclick = e => { e.stopPropagation(); const open = $('toolsMenu').hidden; closeMenus(); $('toolsMenu').hidden = !open; $('bTools').classList.toggle('open', open); };
 addEventListener('click', closeMenus);
 addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(); });
@@ -2521,6 +2697,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v32'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v33'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
