@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#1f2a44">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=37">
+<link rel="stylesheet" href="app.css?v=38">
 </head>
 <body>
 <header id="top">
@@ -42,19 +42,21 @@
     <button data-tool="white" title="지우개 (W)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 13.5h7.5"/><path d="M9.6 2.8l3.6 3.6-6.6 6.6H4.1L2.2 11.1z"/><path d="M6 6.4l3.6 3.6"/></svg><span class="lb">지우기</span></button>
     <button data-tool="hl" title="형광펜 (H)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 2.5l3.7 3.7-5.6 5.6H4.2V8.1z"/><path d="M2.5 13.5h5"/></svg><span class="lb">형광펜</span></button>
   </div>
+  <div class="grp quick">
+    <button id="bSnip" class="tb" title="영역 캡처 — 네모로 끌어서 그림으로 복사 (S)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.500v-2a1 1 0 0 1 1-1h2M10.500 2.500h2a1 1 0 0 1 1 1v2M13.500 10.500v2a1 1 0 0 1-1 1h-2M5.500 13.500h-2a1 1 0 0 1-1-1v-2"/><path d="M8 5.800v4.400M5.800 8h4.400"/></svg><span class="lb">캡처</span></button>
+    <span class="menuwrap"><button id="bPut" class="tb" title="체크·날짜·도장·서명 찍기"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.300 8.800c.2-1.600-.9-2.400-.9-4a2.600 2.600 0 0 1 5.200 0c0 1.600-1.100 2.400-.9 4"/><path d="M3.500 11.300c0-1.500 1-2.500 2.500-2.500h4c1.500 0 2.500 1 2.500 2.500zM3.500 13.700h9"/></svg><span class="lb">도장</span></button>
+      <div id="putMenu" class="menu" hidden></div></span>
+  </div>
   <div class="grp right">
     <button id="bFind" class="tb ico" title="찾기 (Ctrl+F)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.3"/><path d="M10.2 10.2l3.3 3.3"/></svg></button>
-    <button id="bSplit" class="tb primary" title="페이지 나누기 (Ctrl+D)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 10L11.5 2.5M10.2 10L4.5 2.5"/></svg><span class="lb">페이지 나누기</span></button>
-    <span class="menuwrap"><button id="bView" class="tb ico" title="보기 형식 (Ctrl+1·2·3)"></button>
-      <div id="viewMenu" class="menu" hidden>
-        <button data-v="1"><span class="mi"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="2.5" width="8" height="11" rx="1"/></svg>한 쪽씩</span><kbd>Ctrl+1</kbd></button>
-        <button data-v="2"><span class="mi"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="3.5" width="5.5" height="9" rx="1"/><rect x="8.7" y="3.5" width="5.5" height="9" rx="1"/></svg>두 쪽 나란히</span><kbd>Ctrl+2</kbd></button>
-        <button data-v="3"><span class="mi"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="9" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="2.5" y="9" width="4.5" height="4.5" rx=".8"/><rect x="9" y="9" width="4.5" height="4.5" rx=".8"/></svg>여러 쪽 한눈에</span><kbd>Ctrl+3</kbd></button>
-        <hr>
+    <button id="bSplit" class="tb primary" title="페이지 나누기 (Ctrl+D)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 10L11.5 2.5M10.2 10L4.5 2.5"/></svg><span class="lb"><span class="lg">페이지 </span>나누기</span></button>
+    <div class="seg mini" id="viewSeg"><span class="ind"></span><button data-v="1" title="한 쪽씩 (Ctrl+1)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="2.5" width="8" height="11" rx="1"/></svg></button><button data-v="2" title="두 쪽 나란히 (Ctrl+2)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="3.5" width="5.5" height="9" rx="1"/><rect x="8.7" y="3.5" width="5.5" height="9" rx="1"/></svg></button><button data-v="3" title="여러 쪽 한눈에 (Ctrl+3)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="9" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="2.5" y="9" width="4.5" height="4.5" rx=".8"/><rect x="9" y="9" width="4.5" height="4.5" rx=".8"/></svg></button></div>
+    <span class="menuwrap"><div class="zoom"><button id="bZo" title="축소"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8"/></svg></button><button id="bZoom" title="배율 고르기">100%</button><button id="bZi" title="확대"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v8M4 8h8"/></svg></button></div><div id="viewMenu" class="menu" hidden>
         <button data-f="width"><span class="mi"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3v10M14 3v10M4.500 8h7M6.500 6l-2 2 2 2M9.500 6l2 2-2 2"/></svg>폭에 맞추기</span><kbd>Ctrl+0</kbd></button>
         <button data-f="page"><span class="mi"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h10M3 14h10M8 4.500v7M6 6.500l2-2 2 2M6 9.500l2 2 2-2"/></svg>쪽 전체 보기</span><kbd>Ctrl+9</kbd></button>
+        <hr>
+        <button data-z="50">50%</button><button data-z="75">75%</button><button data-z="100">100%</button><button data-z="125">125%</button><button data-z="150">150%</button><button data-z="200">200%</button>
       </div></span>
-    <div class="zoom"><button id="bZo" title="축소"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8"/></svg></button><button id="bZoom" title="폭 맞춤">100%</button><button id="bZi" title="확대"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v8M4 8h8"/></svg></button></div>
   </div>
 </header>
 <nav id="tabs" hidden></nav>
@@ -68,7 +70,7 @@
     </div>
     <div id="thumbs"></div>
   </aside>
-  <div id="snipTip" class="subopts"><span class="to-lb">영역 캡처</span><span class="tip">복사할 부분을 네모로 끌어 주세요 · Esc로 취소</span></div>
+  <div id="snipTip" class="subopts"><span class="to-lb"></span><span class="tip"></span></div>
   <div id="hlOpts" class="subopts">
   <span class="to-lb">형광펜</span>
   <div class="seg mini" id="hlMode"><span class="ind"></span><button data-v="pen" class="on" title="자유롭게 그리기 (Shift: 곧은 줄)"><svg class="ic" viewBox="0 0 16 16"><path d="M2.5 11c2-3 3.5-4 5-2.5s3 .5 6-4"/></svg>펜</button><button data-v="box" title="네모로 칠하기"><svg class="ic" viewBox="0 0 16 16"><rect x="2.5" y="5" width="11" height="6" rx="1"/></svg>상자</button></div>
@@ -190,6 +192,6 @@
 <div id="printArea"></div>
 <script src="lib/pdf-lib.min.js"></script>
 <script src="lib/fontkit.umd.min.js"></script>
-<script type="module" src="app.js?v=37"></script>
+<script type="module" src="app.js?v=38"></script>
 </body>
 </html>

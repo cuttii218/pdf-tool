@@ -858,7 +858,7 @@ function goPage(id, middle) {
   const v = $('view'), e = els.get(id); if (!e) return; const r = e.pg.getBoundingClientRect(), o = v.getBoundingClientRect();
   v.scrollTop += r.top - o.top - (middle ? Math.max(12, (v.clientHeight - r.height) / 2) : 12); updateCur();
 }
-function applyView() { $('pages').className = 'vm' + VM; $('bView').innerHTML = $('viewMenu').querySelector(`[data-v="${VM}"] svg`).outerHTML; $('viewMenu').querySelectorAll('[data-v]').forEach(b => b.classList.toggle('on', +b.dataset.v === VM)); }
+function applyView() { $('pages').className = 'vm' + VM; $('viewSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.v === VM)); moveInd($('viewSeg')); }
 function setView(n) { // 보던 쪽을 그대로 보면서 형식만 바꿈
   const cur = S.cur; VM = n; lsSet('view', n); applyView(); if (!S.pages.length) return;
   fitWidth(); if (cur != null) goPage(cur);
@@ -1182,6 +1182,7 @@ function bindOverlay(ov, pid) {
     const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
     const sc = scale(), vp = vpOf(p, sc);
     if (S.tool === 'snip') { ev.preventDefault(); snipDrag(ev, p, ov); return; }
+    if (S.tool === 'put') { ev.preventDefault(); putAt(pointAt(ev.clientX, ev.clientY)); return; }
     let hit = ev.target.closest('.an[data-aid]');
     if (hit && S.tool === 'white' && !hit.matches('.erase, .box') && !ev.target.classList.contains('xb')) hit = null; // 지우개는 위에 있는 것도 지움
     const ih = !hit && ev.target.closest('.imghit');
@@ -1600,14 +1601,16 @@ function moveInd(bar) {
   ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translateX(${on.offsetLeft}px)`;
   if (!ind.classList.contains('ready')) requestAnimationFrame(() => ind.classList.add('ready'));
 }
-addEventListener('resize', () => moveInd($('tools')));
+addEventListener('resize', () => { moveInd($('tools')); moveInd($('viewSeg')); });
 function setTool(t) {
   S.tool = t;
   if (S.selImg) S.selImg = null;
   if (S.selAnnot != null) { const [, a] = findAnnot(S.selAnnot); if (!a || a.type === 'erase' || (a.type === 'img' && t !== 'edit') || t !== 'select' && t !== 'edit') S.selAnnot = null; }
   document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   moveInd($('tools'));
-  $('view').className = 'tool-' + t; $('snipTip').classList.toggle('act', t === 'snip');
+  $('view').className = 'tool-' + t; $('snipTip').classList.toggle('act', t === 'snip' || t === 'put');
+  $('bSnip').classList.toggle('on', t === 'snip'); $('bPut').classList.toggle('on', t === 'put'); if (t !== 'put') endPut();
+  if (t === 'snip' || t === 'put') { const [a, b] = t === 'snip' ? ['영역 캡처', '복사할 부분을 네모로 끌어 주세요 · Esc로 취소'] : [PUT.name, PUT.kind === 'check' ? '누를 때마다 찍혀요 · 끝내려면 Esc' : '넣을 곳을 눌러 주세요 · Esc로 취소']; $('snipTip').firstElementChild.textContent = a; $('snipTip').lastElementChild.textContent = b; }
   $('textOpts').classList.toggle('act', t === 'text' || t === 'edit');
   $('hlOpts').classList.toggle('act', t === 'hl'); if (t === 'hl') requestAnimationFrame(syncHlUi);
   $('erOpts').classList.toggle('act', t === 'white'); if (t === 'white') requestAnimationFrame(syncErUi);
@@ -1643,9 +1646,10 @@ function addStamp(cv, name, clear) {
   const t = { sid: crypto.randomUUID ? crypto.randomUUID() : 's' + Date.now(), name, url: o.toDataURL('image/png'), w: o.width, h: o.height };
   STAMPS.set(t.sid, t); stampList.unshift(t); storeStamps(); renderStamps(); return t;
 }
+const stampW = t => t.pw || Math.min(120, 70 * t.w / t.h);
 function putStamp(pt, sid) {
   const t = STAMPS.get(sid), p = pageOf(pt.pid); if (!t || !p) return;
-  const vp = vpOf(p, 1), max = vp.width * .8, w = Math.min(max, t.pw || Math.min(120, 70 * t.w / t.h)), h = w * t.h / t.w;
+  const vp = vpOf(p, 1), w = Math.min(vp.width * .8, stampW(t)), h = w * t.h / t.w;
   const [cx, cy] = vp.convertToViewportPoint(pt.x, pt.y), l = Math.max(0, Math.min(vp.width - w, cx - w / 2)), y = Math.max(0, Math.min(vp.height - h, cy - h / 2));
   const a = { id: uid++, type: 'stamp', sid, rot: absRot(p), rect: normRect([...vp.convertToPdfPoint(l, y), ...vp.convertToPdfPoint(l + w, y + h)]) };
   change(() => p.annots.push(a)); selectAnnot(a.id); lastPut = q => putStamp(q, sid);
@@ -1688,6 +1692,31 @@ $('fileStamp').onchange = async e => {
     const t = addStamp(cv, '서명', false); $('stDraw').hidden = true; if (t && stampAt) { $('stampDlg').close(); putStamp(stampAt, t.sid); }
   };
 })();
+
+/* 위쪽 '도장' 버튼: 고른 것을 마우스에 달고 다니다가 누른 곳에 찍기 */
+let PUT = null, putGhost = null;
+function startPut(q) { endPut(); PUT = q; if (!S.pages.length) { toast('먼저 문서를 열어 주세요'); return; } setTool('put'); }
+function endPut() { PUT = null; putGhost?.remove(); putGhost = null; }
+function putAt(pt) {
+  const q = PUT; if (!q || !pt) return;
+  if (q.kind !== 'check') setTool('select');
+  if (q.kind === 'stamp') putStamp(pt, q.sid); else putMark(pt, q.kind, q.size);
+}
+addEventListener('pointermove', e => { // 찍힐 모양을 미리 보여 줌
+  if (!PUT) return; const on = e.target.closest?.('.pg'); if (!putGhost) { putGhost = document.createElement(PUT.kind === 'stamp' ? 'img' : 'div'); putGhost.className = 'putghost'; if (PUT.kind === 'stamp') { putGhost.src = STAMPS.get(PUT.sid).url; } else putGhost.textContent = PUT.kind === 'check' ? '✓' : today(); document.body.append(putGhost); }
+  const sc = scale(), g = putGhost.style; g.display = on ? '' : 'none';
+  if (PUT.kind === 'stamp') g.width = stampW(STAMPS.get(PUT.sid)) * sc + 'px'; else { g.fontSize = PUT.size * sc + 'px'; g.color = $('fColor').value; }
+  g.transform = `translate(${e.clientX}px,${e.clientY}px) translate(${PUT.kind === 'date' ? '0' : '-50%'},-50%)`;
+});
+function fillPut() {
+  const m = $('putMenu'), size = +$('fSize').value || 11, parts = [], b2 = (html, f, cls) => { const b = document.createElement('button'); b.innerHTML = html; if (cls) b.className = cls; b.onclick = f; return b; };
+  parts.push(b2(`<span class="mi">${svgI(CI.check)}체크</span><kbd>연속으로 찍기</kbd>`, () => startPut({ kind: 'check', name: '체크', size: Math.max(12, size * 1.2) })),
+    b2(`<span class="mi">${svgI(CI.date)}오늘 날짜</span><kbd>${today()}</kbd>`, () => startPut({ kind: 'date', name: '오늘 날짜', size })), document.createElement('hr'));
+  const h = document.createElement('div'); h.className = 'mhd'; h.textContent = '도장·서명'; parts.push(h);
+  if (stampList.length) { const g = document.createElement('div'); g.className = 'stgrid'; for (const t of stampList.slice(0, 12)) { const b = b2('', () => startPut({ kind: 'stamp', sid: t.sid, name: t.name })), i = document.createElement('img'); i.src = t.url; b.title = t.name; b.append(i); g.append(b); } parts.push(g); }
+  parts.push(b2(`<span class="mi">${stampList.length ? '등록·관리…' : '도장·서명 등록하기…'}</span>`, () => openStamps()));
+  m.replaceChildren(...parts);
+}
 
 /* ---------- 영역 캡처 ---------- */
 let snipBack = 'select';
@@ -2485,10 +2514,13 @@ addEventListener('pointerdown', e => {
   if (S.selImg) { const pid = +S.selImg.split(':')[0]; S.selImg = null; const pp = pageOf(pid); if (pp) drawOverlay(pp); }
   if (S.selAnnot != null) selectAnnot(null);
 }, true);
-function closeMenus() { $('toolsMenu').hidden = true; $('thMenu').hidden = true; $('tabMenu').hidden = true; $('grpMenu').hidden = true; $('ctxMenu').hidden = true; $('viewMenu').hidden = true; $('bView').classList.remove('open'); $('bTools').classList.remove('open'); }
+function closeMenus() { $('toolsMenu').hidden = true; $('thMenu').hidden = true; $('tabMenu').hidden = true; $('grpMenu').hidden = true; $('ctxMenu').hidden = true; $('viewMenu').hidden = true; $('putMenu').hidden = true; $('bZoom').classList.remove('open'); $('bPut').classList.remove('open'); $('bTools').classList.remove('open'); }
 $('bTools').onclick = e => { e.stopPropagation(); const open = $('toolsMenu').hidden; closeMenus(); $('toolsMenu').hidden = !open; $('bTools').classList.toggle('open', open); };
-$('bView').onclick = e => { e.stopPropagation(); const open = $('viewMenu').hidden; closeMenus(); $('viewMenu').hidden = !open; $('bView').classList.toggle('open', open); };
-$('viewMenu').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.v) setView(+b.dataset.v); else fitTo(b.dataset.f === 'page'); };
+$('viewSeg').onclick = e => { const b = e.target.closest('button'); if (b) setView(+b.dataset.v); };
+const dropMenu = (btn, menu, fill) => { $(btn).onclick = e => { e.stopPropagation(); const open = $(menu).hidden; closeMenus(); if (open) { fill?.(); $(menu).hidden = false; $(btn).classList.add('open'); } }; };
+dropMenu('bZoom', 'viewMenu'); dropMenu('bPut', 'putMenu', fillPut);
+$('viewMenu').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.z) rezoom(b.dataset.z / 100); else fitTo(b.dataset.f === 'page'); };
+$('bSnip').onclick = () => { if (S.tool === 'snip') endSnip(); else if (S.pages.length) startSnip(); };
 addEventListener('click', closeMenus);
 addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(); });
 $('bAdd2').onclick = () => $('fileAdd').click();
@@ -2843,7 +2875,7 @@ $('bSave').onclick = save; $('bSaveAs').onclick = () => saveAs();
 $('bPrint').onclick = print; $('bUndo').onclick = undo; $('bRedo').onclick = redo;
 $('bRotL').onclick = () => rotate(-90); $('bRotR').onclick = () => rotate(90);
 $('bDel').onclick = delPages; $('bExtract').onclick = extract; $('bSplit').onclick = openSplit;
-$('bZi').onclick = () => rezoom(S.zoom * 1.2); $('bZo').onclick = () => rezoom(S.zoom / 1.2); $('bZoom').onclick = fitWidth;
+$('bZi').onclick = () => rezoom(S.zoom * 1.2); $('bZo').onclick = () => rezoom(S.zoom / 1.2); 
 $('view').addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); rezoom(S.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); } }, { passive: false });
 
 // 진단: Ctrl+Shift+D → 창 크기 정보
@@ -2879,6 +2911,7 @@ addEventListener('keydown', e => {
     nudge(k === 'arrowleft' ? -st : k === 'arrowright' ? st : 0, k === 'arrowup' ? -st : k === 'arrowdown' ? st : 0);
   }
   else if (k === 'escape' && S.selImg) { const pid = +S.selImg.split(':')[0]; S.selImg = null; const pp = pageOf(pid); if (pp) drawOverlay(pp); }
+  else if (k === 'escape' && S.tool === 'put') setTool('select');
   else if (k === 'escape') { if (S.selAnnot != null) selectAnnot(null); else if (S.tool === 'snip') endSnip(); else if (S.tool !== 'select') setTool('select'); }
   else if (!c && !e.altKey) {
     const m = { v: 'select', t: 'text', e: 'edit', w: 'white', h: 'hl', g: 'hand' }[k]; if (m) setTool(m); if (k === 's' && S.pages.length) startSnip();
@@ -3079,6 +3112,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 applyView(); setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v37'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v38'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
