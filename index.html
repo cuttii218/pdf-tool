@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#1f2a44">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=35">
+<link rel="stylesheet" href="app.css?v=36">
 </head>
 <body>
 <header id="top">
@@ -22,6 +22,8 @@
         <button id="bExtract">선택한 페이지만 새 파일로</button>
         <button id="bAdd">다른 PDF 뒤에 붙이기</button>
         <hr>
+        <button id="mSnip">영역 캡처해서 복사<kbd>S</kbd></button>
+        <button id="mStamp">도장·서명 관리</button>
         <button id="mImg">페이지를 이미지로 저장</button>
         <button id="mImgPdf">이미지를 PDF로 만들기</button>
         <button id="mCmp">용량 줄이기</button>
@@ -57,6 +59,7 @@
     </div>
     <div id="thumbs"></div>
   </aside>
+  <div id="snipTip" class="subopts"><span class="to-lb">영역 캡처</span><span class="tip">복사할 부분을 네모로 끌어 주세요 · Esc로 취소</span></div>
   <div id="hlOpts" class="subopts">
   <span class="to-lb">형광펜</span>
   <div class="seg mini" id="hlMode"><span class="ind"></span><button data-v="pen" class="on" title="자유롭게 그리기 (Shift: 곧은 줄)"><svg class="ic" viewBox="0 0 16 16"><path d="M2.5 11c2-3 3.5-4 5-2.5s3 .5 6-4"/></svg>펜</button><button data-v="box" title="네모로 칠하기"><svg class="ic" viewBox="0 0 16 16"><rect x="2.5" y="5" width="11" height="6" rx="1"/></svg>상자</button></div>
@@ -161,12 +164,23 @@
   <p id="cmpResult" class="hint"></p>
   <div class="btns"><button id="cmpCancel">닫기</button><button id="cmpGo">줄여보기</button><button id="cmpSave" class="primary" hidden>새 파일로 저장</button></div>
 </div></dialog>
+<dialog id="stampDlg"><div class="dlgbox">
+  <h3>도장·서명</h3>
+  <p id="stEmpty" class="hint">도장이나 서명 이미지를 한 번 등록해 두면, 문서를 오른쪽 클릭해서 바로 찍을 수 있어요.</p>
+  <div id="stList"></div>
+  <div id="stDraw" hidden><canvas id="stCanvas" width="920" height="320"></canvas><div class="btns"><button id="stWipe">다시 그리기</button><button id="stSaveDraw" class="primary">서명 등록</button></div></div>
+  <label class="row"><input type="checkbox" id="stClear" checked> 흰 바탕을 투명하게 (종이에 찍은 도장 사진도 돼요)</label>
+  <p class="hint">이 PC의 앱 안에만 저장되고 어디로도 전송되지 않아요.</p>
+  <div class="btns"><button id="stPen">직접 그리기</button><button id="stAdd" class="primary">이미지 등록</button><button id="stClose">닫기</button></div>
+</div></dialog>
+<input type="file" id="fileStamp" accept="image/png,image/jpeg,image/webp,image/bmp" multiple hidden>
+<div id="ctxMenu" class="menu ctx" hidden></div>
 <div id="tabMenu" class="menu ctx" hidden></div>
 <div id="grpMenu" class="menu ctx" hidden></div>
 <div id="thMenu" class="menu ctx" hidden><button data-a="rl">왼쪽으로 회전</button><button data-a="rr">오른쪽으로 회전</button><hr><button data-a="ext">새 파일로 추출</button><button data-a="img">이미지로 저장</button><hr><button data-a="del" class="danger">삭제</button></div>
 <div id="printArea"></div>
 <script src="lib/pdf-lib.min.js"></script>
 <script src="lib/fontkit.umd.min.js"></script>
-<script type="module" src="app.js?v=35"></script>
+<script type="module" src="app.js?v=36"></script>
 </body>
 </html>

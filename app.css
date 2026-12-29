@@ -427,3 +427,33 @@ body.dragging .hint{opacity:.35}
 .tool-hand .ov{pointer-events:none}
 .tool-hand,.tool-hand *,body.space #view,body.space #view *{cursor:grab!important}
 body.grabbing,body.grabbing *{cursor:grabbing!important;user-select:none!important}
+
+/* 오른쪽 클릭 도구 모음 */
+#ctxMenu{width:272px;padding:6px}
+#ctxMenu .tiles{display:flex;gap:2px}
+#ctxMenu .tiles button{flex:1;flex-direction:column;justify-content:center;gap:4px;height:48px;padding:4px 0;font-size:11.5px;color:var(--tx);border-radius:8px}
+#ctxMenu .tiles.tools button{height:34px;color:var(--tx2)}
+#ctxMenu .tiles.tools button.on{background:var(--ac-soft);color:var(--ac)}
+#ctxMenu .tiles button:hover{background:var(--fill);color:var(--ac)}
+#ctxMenu .tiles button:active{transform:scale(.94)}
+#ctxMenu .mhd{font-size:11px;font-weight:600;color:var(--tx3);padding:3px 8px 3px}
+#ctxMenu .mi{gap:9px}#ctxMenu .mi .ic{color:var(--tx2);width:15px;height:15px}
+#ctxMenu button:hover>.mi .ic{color:#fff}#ctxMenu .danger .mi .ic{color:inherit}
+.stgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:2px}
+#ctxMenu .stgrid button{height:58px;padding:5px;justify-content:center;border:.5px solid var(--ln)}
+#ctxMenu .stgrid button:hover{background:var(--ac-soft);box-shadow:0 0 0 1.5px var(--ac)}
+.stgrid img,.stpick img{max-width:100%;max-height:100%;object-fit:contain}
+.an.stamp{cursor:move}.an.stamp img{position:absolute;max-width:none;pointer-events:none;user-select:none}
+.an.stamp.sel{outline:0;box-shadow:0 0 0 1.5px var(--ac),0 0 0 5px rgba(37,99,235,.14)}
+#stList{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;max-height:240px;overflow:auto}
+.stcell{position:relative}
+.stpick{width:100%;height:92px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:4px;padding:8px 6px 5px;background:#fbfcfe;overflow:hidden}
+.stpick img{flex:1;min-height:0}.stpick span{font-size:11px;color:var(--tx2);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stx{position:absolute;top:3px;right:3px;width:18px;height:18px;padding:0;border:0;border-radius:50%;line-height:16px;background:rgba(27,35,51,.55);color:#fff;opacity:0}
+.stcell:hover .stx{opacity:1}
+#stDraw{margin-top:10px}#stCanvas{width:100%;border:1px dashed #c3ccda;border-radius:10px;background:#fff;touch-action:none;cursor:crosshair;display:block}
+#stampDlg .dlgbox{width:476px;box-sizing:border-box}
+/* 영역 캡처 */
+.tool-snip .ov,.tool-snip .ov *{cursor:crosshair}.tool-snip .ov .an{pointer-events:none}
+.snipbox{position:absolute;border:1.5px solid var(--ac);background:rgba(37,99,235,.08);box-shadow:0 0 0 1px #fff;z-index:4;pointer-events:none}
+.dlgbox p.hint{position:static;border:0;outline:0;background:none;box-shadow:none;cursor:default;margin:4px 0;line-height:1.5;border-radius:0}
