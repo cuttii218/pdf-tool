@@ -364,7 +364,7 @@ async function closeDoc(d, force) {
 }
 function switchDocAfterClose(d) { S = { box: null }; switchDoc(d); }
 /* 탭 그룹: 문서의 grp가 같은 것끼리 항상 붙어 있음 */
-const GROUPS = new Map(); let grpSeq = 0, tabDrag = null, tabSel = new Set();
+const GROUPS = new Map(); let grpSeq = 0, tabDrag = null, tabEdit = null, tabSel = new Set();
 const GRP_COLORS = [['#2563eb', '파랑'], ['#0d9488', '청록'], ['#15803d', '초록'], ['#b45309', '주황'], ['#dc2626', '빨강'], ['#7c3aed', '보라'], ['#64748b', '회색']];
 const membersOf = g => DOCS.filter(d => d.grp === g);
 function newGroup(name = '', color) {
@@ -405,9 +405,9 @@ function slideTabs(before) { // 예전 자리에서 새 자리로 미끄러지�
 }
 function changeTabs(fn) { const b = tabRects(); fn(); renderTabs(); slideTabs(b); }
 function toggleFold(id) { changeTabs(() => { const g = GROUPS.get(id); if (g) g.fold = !g.fold; }); }
-let lastTab = null;
+let lastTab = null, lastTap = {};
 function renderTabs() {
-  if (tabDrag) { tabDrag.stale = true; return; } // 끄는 중에는 다시 그리지 않음
+  if (tabDrag || tabEdit) return; // 끄는 중·이름 바꾸는 중에는 다시 그리지 않음
   tidyGroups(); for (const d of tabSel) if (!DOCS.includes(d)) tabSel.delete(d);
   const bar = $('tabs'), wasHidden = bar.hidden;
   const show = DOCS.length > 1 || DOCS.some(d => d.pages.length);
@@ -430,7 +430,7 @@ function renderTabs() {
       e.preventDefault(); document.activeElement?.blur(); closeMenus();
       if (e.ctrlKey) { if (!tabSel.size) tabSel.add(S); if (tabSel.has(d) && d !== S) tabSel.delete(d); else tabSel.add(d); renderTabs(); return; }
       tabSel.clear(); if (d !== S) switchDoc(d); else renderTabs();
-      startTabDrag(e, 'd' + d.id);
+      startTabDrag(e, 'd' + d.id, () => { const now = performance.now(); if (lastTap.d === d && now - lastTap.t < 400) { lastTap = {}; startRename(d); } else lastTap = { d, t: now }; }); // 두 번 누르면 이름 바꾸기
     };
     t.onauxclick = e => { if (e.button === 1) { e.preventDefault(); closeDoc(d); } };
     t.oncontextmenu = e => { e.preventDefault(); openTabMenu(e, d); };
@@ -515,6 +515,57 @@ function startTabDrag(ev, key, onTap) {
   addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel); addEventListener('keydown', esc, true); addEventListener('blur', cancel);
 }
 
+/* 파일 이름 바꾸기: 탭에서 바로 입력 */
+const cleanName = v => v.trim().replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/, '');
+function startRename(d) {
+  if (tabEdit) return; if (d !== S) switchDoc(d);
+  const t = $('tabs').querySelector(`[data-k="d${d.id}"]`), n = t?.querySelector('.tn'); if (!n) return;
+  const inp = document.createElement('input'); inp.className = 'tren'; inp.type = 'text'; inp.value = d.name; inp.spellcheck = false;
+  const fit = () => { inp.style.width = '0'; inp.style.width = Math.min(420, Math.max(90, inp.scrollWidth + 14)) + 'px'; };
+  let over = false; tabEdit = d; t.classList.add('editing'); n.replaceWith(inp); fit(); inp.focus(); inp.select();
+  t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const end = ok => {
+    if (over) return; over = true; const v = cleanName(inp.value); tabEdit = null; renderTabs();
+    if (ok && v && v !== d.name) renameDoc(d, v);
+  };
+  inp.oninput = fit;
+  for (const ev of ['pointerdown', 'click', 'contextmenu', 'auxclick']) inp.addEventListener(ev, e => e.stopPropagation());
+  inp.onkeydown = e => { e.stopPropagation(); if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); end(true); } else if (e.key === 'Escape') { e.preventDefault(); end(false); } };
+  inp.onblur = () => { if (document.hasFocus()) end(true); }; // 다른 창에 다녀오는 동안은 그대로 둠
+}
+function setDocName(d, name) { d.name = name; if (d === S) setTitle(); else { renderTabs(); scheduleAuto(d); } }
+/* 브라우저는 파일 이름만 바꾸는 걸 허용하지 않아서: 저장 창으로 새 이름을 받고 → 원본 내용을 그대로 쓰고 → 확인된 뒤에만 옛 파일을 지움 */
+async function renameDoc(d, name) {
+  const old = d.handle;
+  if (!old || !window.showSaveFilePicker) { setDocName(d, name); toast('이름을 바꿨어요. 저장하면 이 이름으로 만들어져요', 3500); return; }
+  let h, bytes;
+  try { bytes = new Uint8Array(await (await old.getFile()).arrayBuffer()); }
+  catch { ask('원본 파일을 찾지 못해서 이름을 바꾸지 못했어요.\n파일이 옮겨졌거나 지워졌을 수 있어요.', [['확인', null]]); return; }
+  try { h = await showSaveFilePicker({ suggestedName: name + '.pdf', startIn: old, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] }); }
+  catch (e) { if (e.name !== 'AbortError') ask('이름을 바꾸지 못했어요.\n' + (e.message || e), [['확인', null]]); return; }
+  try {
+    await writeHandle(h, bytes);
+    if ((await h.getFile()).size !== bytes.length) throw new Error('새 파일이 제대로 써지지 않았어요. 원본은 그대로 있어요.');
+  } catch (e) { ask('이름을 바꾸지 못했어요.\n' + (e.message || e), [['확인', null]]); return; }
+  // 같은 파일을 골랐거나 대소문자만 다르면 같은 파일일 수 있으므로 절대 지우지 않음
+  const same = h.name.toLowerCase() === old.name.toLowerCase() || await h.isSameEntry(old).catch(() => true);
+  let gone = false;
+  if (!same) {
+    const allow = async () => { try { return await old.requestPermission({ mode: 'readwrite' }) === 'granted'; } catch { return null; } };
+    let ok = await allow();
+    if (ok === null && await ask(`새 이름으로 만들었어요. 옛 파일(${old.name})을 지울까요?`, [['남겨 두기', null], ['지우기', true]])) ok = await allow();
+    if (ok) try { await old.remove(); gone = true; } catch (e) { console.warn('옛 파일 지우기 실패', e); }
+  }
+  d.handle = h; setDocName(d, h.name.replace(/\.pdf$/i, ''));
+  if (gone) try { // 최근 파일에서도 옛 이름 빼기
+    const list = (await idb('readonly', s => s.get('recent'))) || [], keep = [];
+    for (const r of list) if (!(await r.h.isSameEntry(old).catch(() => false))) keep.push(r);
+    await idb('readwrite', s => s.put(keep, 'recent'));
+  } catch {}
+  addRecent(h);
+  toast(gone || same ? `파일 이름을 '${h.name}'(으)로 바꿨어요` : `'${h.name}'(으)로 만들었어요. 옛 파일(${old.name})은 그대로 남아 있어요`, gone || same ? 3000 : 6000);
+}
+
 /* 탭·그룹 오른쪽 클릭 메뉴 */
 function menuAt(m, x, y) { m.hidden = false; m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px'; }
 function fillMenu(m, rows) {
@@ -522,7 +573,7 @@ function fillMenu(m, rows) {
     if (r === '-') return document.createElement('hr');
     const b = document.createElement('button'); if (r.danger) b.className = 'danger';
     const s = document.createElement('span'); s.className = 'mi'; if (r.color) { const i = document.createElement('i'); i.style.background = r.color; s.append(i); }
-    s.append(r.t); b.append(s); b.onclick = e => { e.stopPropagation(); closeMenus(); r.f(); }; return b;
+    s.append(r.t); b.append(s); if (r.key) { const k = document.createElement('kbd'); k.textContent = r.key; b.append(k); } b.onclick = e => { e.stopPropagation(); closeMenus(); r.f(); }; return b;
   }));
 }
 async function closeMany(list) { for (const d of list) { await closeDoc(d); if (DOCS.includes(d)) return; } }
@@ -532,6 +583,7 @@ function openTabMenu(e, d) {
   const done = f => () => { changeTabs(() => { f(); tabSel.clear(); }); };
   const others = DOCS.filter(x => !list.includes(x)), x = e.clientX, y = e.clientY;
   fillMenu($('tabMenu'), [
+    !many && { t: '파일 이름 변경', key: 'F2', f: () => startRename(d) }, !many && '-',
     { t: many ? `${many}를 새 그룹으로` : '새 그룹 만들기', f: () => { const g = newGroup(); done(() => groupTabs(list, g))(); const r = $('tabs').querySelector(`[data-k="g${g}"]`)?.getBoundingClientRect(); openGroupMenu(g, r ? r.left : x, r ? r.bottom + 6 : y); } },
     ...[...GROUPS].filter(([id]) => !list.every(q => q.grp === id)).map(([id, g]) => ({ t: `'${g.name || '이름 없는 그룹'}'에 넣기`, color: g.color, f: done(() => groupTabs(list, id)) })),
     list.some(q => q.grp) && { t: '그룹에서 빼기', f: done(() => ungroupTabs(list)) },
@@ -2489,6 +2541,7 @@ addEventListener('keydown', e => {
     e.preventDefault(); const back = e.shiftKey || k === 'pageup'; const i = DOCS.indexOf(S);
     switchDoc(DOCS[(i + (back ? -1 : 1) + DOCS.length) % DOCS.length]);
   }
+  else if (k === 'f2' && S.pages.length) { e.preventDefault(); startRename(S); }
   else if (c && k === 'f4') { e.preventDefault(); closeDoc(S); }
   else if (c && k === 'a' && document.activeElement === document.body) { e.preventDefault(); S.sel = new Set(S.pages.map(p => p.id)); refresh(); }
   else if (k === 'delete' || k === 'backspace') { if (!deleteAnnot() && k === 'delete' && S.sel.size) delPages(); }
@@ -2697,6 +2750,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v33'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v34'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
