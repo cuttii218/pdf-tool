@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#1f2a44">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=36">
+<link rel="stylesheet" href="app.css?v=37">
 </head>
 <body>
 <header id="top">
@@ -45,6 +45,15 @@
   <div class="grp right">
     <button id="bFind" class="tb ico" title="찾기 (Ctrl+F)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.3"/><path d="M10.2 10.2l3.3 3.3"/></svg></button>
     <button id="bSplit" class="tb primary" title="페이지 나누기 (Ctrl+D)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 10L11.5 2.5M10.2 10L4.5 2.5"/></svg><span class="lb">페이지 나누기</span></button>
+    <span class="menuwrap"><button id="bView" class="tb ico" title="보기 형식 (Ctrl+1·2·3)"></button>
+      <div id="viewMenu" class="menu" hidden>
+        <button data-v="1"><span class="mi"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="2.5" width="8" height="11" rx="1"/></svg>한 쪽씩</span><kbd>Ctrl+1</kbd></button>
+        <button data-v="2"><span class="mi"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="3.5" width="5.5" height="9" rx="1"/><rect x="8.7" y="3.5" width="5.5" height="9" rx="1"/></svg>두 쪽 나란히</span><kbd>Ctrl+2</kbd></button>
+        <button data-v="3"><span class="mi"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="9" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="2.5" y="9" width="4.5" height="4.5" rx=".8"/><rect x="9" y="9" width="4.5" height="4.5" rx=".8"/></svg>여러 쪽 한눈에</span><kbd>Ctrl+3</kbd></button>
+        <hr>
+        <button data-f="width"><span class="mi"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3v10M14 3v10M4.500 8h7M6.500 6l-2 2 2 2M9.500 6l2 2-2 2"/></svg>폭에 맞추기</span><kbd>Ctrl+0</kbd></button>
+        <button data-f="page"><span class="mi"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h10M3 14h10M8 4.500v7M6 6.500l2-2 2 2M6 9.500l2 2 2-2"/></svg>쪽 전체 보기</span><kbd>Ctrl+9</kbd></button>
+      </div></span>
     <div class="zoom"><button id="bZo" title="축소"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8"/></svg></button><button id="bZoom" title="폭 맞춤">100%</button><button id="bZi" title="확대"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v8M4 8h8"/></svg></button></div>
   </div>
 </header>
@@ -181,6 +190,6 @@
 <div id="printArea"></div>
 <script src="lib/pdf-lib.min.js"></script>
 <script src="lib/fontkit.umd.min.js"></script>
-<script type="module" src="app.js?v=36"></script>
+<script type="module" src="app.js?v=37"></script>
 </body>
 </html>

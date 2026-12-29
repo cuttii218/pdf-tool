@@ -348,6 +348,7 @@ function switchDoc(d) {
   $('empty').classList.toggle('hide', S.pages.length > 0);
   refresh(); $('view').scrollTop = S.scroll || 0; $('view').scrollLeft = S.scrollX || 0;
   for (const p of S.pages) drawOverlay(p);
+  if (S.pages.length && S.vm && S.vm !== VM) { const c = S.cur; fitWidth(); if (c != null) goPage(c); } // 다른 탭에서 보기 형식을 바꿨으면 여기도 맞춤
   setTitle(); updateCur(); updateButtons();
   $('fq').value = S.find?.q || ''; findShow(false); if (!S.find) $('findbar').hidden = true;
 }
@@ -644,6 +645,7 @@ function refresh() {
     tb.appendChild(t.el);
     if (t.key && t.key !== String(absRot(p))) drawThumb(p.id);
   });
+  box.style.setProperty('--pw', Math.max(0, ...S.pages.map(p => { const x = pagePx(p, sc); return x.w / x.dpr; })) + 'px');
   snapPages();
   for (const p of S.pages) { drawOverlay(p); if (isVisible(els.get(p.id).pg)) drawPage(p.id); }
   $('empty').classList.toggle('hide', S.pages.length > 0);
@@ -842,15 +844,30 @@ function rezoom(z, keepCenter = true) {
   refresh();
   if (keepCenter) v.scrollTop = ratio * v.scrollHeight - v.clientHeight / 2;
 }
-function fitWidth() {
-  if (!S.pages.length) return;
-  const w = Math.max(...S.pages.slice(0, 5).map(p => vpOf(p, PX).width));
-  rezoom(Math.min(2, ($('view').clientWidth - 48) / w), false);
+/* ---------- 보기 형식: 1 한 쪽 / 2 두 쪽 / 3 여러 쪽 ---------- */
+let VM = [1, 2, 3].includes(lsGet('view', 1)) ? lsGet('view', 1) : 1;
+const VIEW_GAP = 14;
+const viewCols = () => Math.min(VM === 3 ? 4 : VM, S.pages.length || 1);
+function fitZoom(whole) { // 폭 맞춤 (whole: 한 쪽 전체가 화면에 들어오게)
+  const v = $('view'), n = viewCols(), sz = (n > 1 ? S.pages : S.pages.slice(0, 5)).map(p => vpOf(p, PX)), w = Math.max(...sz.map(q => q.width)) * n;
+  const z = Math.min(2, (v.clientWidth - 48 - VIEW_GAP * (n - 1)) / w);
+  return whole ? Math.min(z, (v.clientHeight - 28) / Math.max(...sz.map(q => q.height))) : z;
 }
+function fitWidth() { if (!S.pages.length) return; S.vm = VM; rezoom(fitZoom(false), false); }
+function goPage(id, middle) {
+  const v = $('view'), e = els.get(id); if (!e) return; const r = e.pg.getBoundingClientRect(), o = v.getBoundingClientRect();
+  v.scrollTop += r.top - o.top - (middle ? Math.max(12, (v.clientHeight - r.height) / 2) : 12); updateCur();
+}
+function applyView() { $('pages').className = 'vm' + VM; $('bView').innerHTML = $('viewMenu').querySelector(`[data-v="${VM}"] svg`).outerHTML; $('viewMenu').querySelectorAll('[data-v]').forEach(b => b.classList.toggle('on', +b.dataset.v === VM)); }
+function setView(n) { // 보던 쪽을 그대로 보면서 형식만 바꿈
+  const cur = S.cur; VM = n; lsSet('view', n); applyView(); if (!S.pages.length) return;
+  fitWidth(); if (cur != null) goPage(cur);
+}
+function fitTo(whole) { const cur = S.cur; if (!S.pages.length) return; rezoom(fitZoom(whole), false); if (cur != null) goPage(cur, whole); }
 function updateCur() {
   const v = $('view'), mid = v.getBoundingClientRect().top + v.clientHeight / 3;
-  let cur = null;
-  for (const p of S.pages) { const e = els.get(p.id); if (!e) continue; const r = e.pg.getBoundingClientRect(); if (r.top <= mid) cur = p.id; else break; }
+  let cur = null, row = -1e9, n = 0;
+  for (const p of S.pages) { const e = els.get(p.id); if (!e) continue; const r = e.pg.getBoundingClientRect(); if (r.top > mid) break; if (r.top > row + 4) { cur = p.id; row = r.top; n = 0; } n++; } // 여러 쪽 보기에서는 그 줄의 첫 쪽
   if (cur == null && S.pages.length) cur = S.pages[0].id;
   if (cur !== S.cur) {
     if (S.cur != null) thumbs.get(S.cur)?.el.classList.remove('cur');
@@ -858,7 +875,7 @@ function updateCur() {
     if (t) { t.el.classList.add('cur'); const sb = $('side'), r = t.el.getBoundingClientRect(), sr = sb.getBoundingClientRect(); if (r.top < sr.top || r.bottom > sr.bottom) t.el.scrollIntoView({ block: 'nearest' }); }
   }
   const i = S.pages.findIndex(p => p.id === cur);
-  $('stPage').textContent = S.pages.length ? `${i + 1} / ${S.pages.length} 페이지` : '';
+  $('stPage').textContent = S.pages.length ? `${i + 1}${n > 1 ? '-' + (i + n) : ''} / ${S.pages.length} 페이지` : '';
 }
 function updateButtons() {
   const has = S.pages.length > 0;
@@ -2468,8 +2485,10 @@ addEventListener('pointerdown', e => {
   if (S.selImg) { const pid = +S.selImg.split(':')[0]; S.selImg = null; const pp = pageOf(pid); if (pp) drawOverlay(pp); }
   if (S.selAnnot != null) selectAnnot(null);
 }, true);
-function closeMenus() { $('toolsMenu').hidden = true; $('thMenu').hidden = true; $('tabMenu').hidden = true; $('grpMenu').hidden = true; $('ctxMenu').hidden = true; $('bTools').classList.remove('open'); }
+function closeMenus() { $('toolsMenu').hidden = true; $('thMenu').hidden = true; $('tabMenu').hidden = true; $('grpMenu').hidden = true; $('ctxMenu').hidden = true; $('viewMenu').hidden = true; $('bView').classList.remove('open'); $('bTools').classList.remove('open'); }
 $('bTools').onclick = e => { e.stopPropagation(); const open = $('toolsMenu').hidden; closeMenus(); $('toolsMenu').hidden = !open; $('bTools').classList.toggle('open', open); };
+$('bView').onclick = e => { e.stopPropagation(); const open = $('viewMenu').hidden; closeMenus(); $('viewMenu').hidden = !open; $('bView').classList.toggle('open', open); };
+$('viewMenu').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.v) setView(+b.dataset.v); else fitTo(b.dataset.f === 'page'); };
 addEventListener('click', closeMenus);
 addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(); });
 $('bAdd2').onclick = () => $('fileAdd').click();
@@ -2850,6 +2869,8 @@ addEventListener('keydown', e => {
     switchDoc(DOCS[(i + (back ? -1 : 1) + DOCS.length) % DOCS.length]);
   }
   else if (k === 'f2' && S.pages.length) { e.preventDefault(); startRename(S); }
+  else if (c && !e.shiftKey && !e.altKey && ['1', '2', '3'].includes(k)) { e.preventDefault(); setView(+k); }
+  else if (c && (k === '0' || k === '9')) { e.preventDefault(); fitTo(k === '9'); }
   else if (c && k === 'f4') { e.preventDefault(); closeDoc(S); }
   else if (c && k === 'a' && document.activeElement === document.body) { e.preventDefault(); S.sel = new Set(S.pages.map(p => p.id)); refresh(); }
   else if (k === 'delete' || k === 'backspace') { if (!deleteAnnot() && k === 'delete' && S.sel.size) delPages(); }
@@ -3057,7 +3078,7 @@ if ('launchQueue' in window) {
 }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v36'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+applyView(); setTool('select'); updateButtons(); setTitle();
+const APP_VER = 'v37'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
