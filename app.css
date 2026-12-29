@@ -422,3 +422,8 @@ body.dragging .hint{opacity:.35}
 #grpMenu .swatches button{width:20px;height:20px;padding:0;border-radius:50%;background:var(--c)}
 .tab.editing{max-width:none;padding-left:6px}
 .tab .tren{height:22px;padding:0 6px;font:inherit;font-weight:500;border-radius:6px;border:1px solid var(--ac);background:#fff;outline:none;box-shadow:0 0 0 2.5px var(--ac-ring);box-sizing:border-box}
+
+/* 손바닥 */
+.tool-hand .ov{pointer-events:none}
+.tool-hand,.tool-hand *,body.space #view,body.space #view *{cursor:grab!important}
+body.grabbing,body.grabbing *{cursor:grabbing!important;user-select:none!important}

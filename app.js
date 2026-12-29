@@ -1582,6 +1582,53 @@ function setTool(t) {
   if (t === 'edit') toast('점선 상자를 누르면 고치고, 끌면 옮겨요. 그림도 끌어서 옮기거나 크기를 바꿀 수 있어요.', 4000);
 }
 document.querySelectorAll('#tools button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+/* ---------- 손바닥: 잡고 끌어서 화면 옮기기 ----------
+   손 도구 / 어느 도구에서나 스페이스 누른 채 끌기 / 마우스 휠 버튼으로 끌기 */
+(() => {
+  const v = $('view'); let space = false, used = false, glide = 0;
+  const stop = () => { cancelAnimationFrame(glide); glide = 0; };
+  const grab = e => {
+    stop(); used = true; let x = e.clientX, y = e.clientY, pts = [[x, y, performance.now()]];
+    let sl = v.scrollLeft, st = v.scrollTop; const x0 = x, y0 = y;
+    document.body.classList.add('grabbing');
+    const move = q => {
+      x = q.clientX; y = q.clientY; v.scrollLeft = sl + x0 - x; v.scrollTop = st + y0 - y;
+      const now = performance.now(); pts.push([x, y, now]); while (pts.length > 2 && now - pts[0][2] > 90) pts.shift();
+    };
+    const up = () => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); removeEventListener('blur', up);
+      document.body.classList.remove('grabbing');
+      const a = pts[0], b = pts[pts.length - 1], dt = b[2] - a[2]; if (performance.now() - b[2] > 60 || dt < 8 || calm.matches) return;
+      let vx = (a[0] - b[0]) / dt, vy = (a[1] - b[1]) / dt, t = performance.now(), px = v.scrollLeft, py = v.scrollTop; // 놓으면 살짝 미끄러지다 멈춤
+      if (Math.hypot(vx, vy) < .25) return;
+      const step = n => {
+        const d = Math.min(40, n - t); t = n; px += vx * d; py += vy * d; v.scrollLeft = px; v.scrollTop = py;
+        const k = Math.exp(-d / 210); vx *= k; vy *= k; glide = Math.hypot(vx, vy) > .03 ? requestAnimationFrame(step) : 0;
+      };
+      glide = requestAnimationFrame(step);
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('blur', up);
+  };
+  v.addEventListener('pointerdown', e => {
+    stop(); if (!S.pages.length) return;
+    if (!(e.button === 1 || (e.button === 0 && (S.tool === 'hand' || space)))) return;
+    const r = v.getBoundingClientRect(); if (e.clientX > r.left + v.clientWidth || e.clientY > r.top + v.clientHeight) return; // 스크롤 막대
+    e.preventDefault(); e.stopPropagation(); if (document.activeElement !== document.body) document.activeElement?.blur(); grab(e);
+  }, true);
+  v.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }, true); // 윈도우 자동 스크롤 막기
+  v.addEventListener('wheel', stop, { passive: true });
+  const typing = e => e.target.closest?.('input, select, textarea, [contenteditable], dialog, .menu') || e.target.matches?.('button:focus-visible');
+  addEventListener('keydown', e => {
+    if (e.code !== 'Space' || e.ctrlKey || e.altKey || typing(e) || !S.pages.length || document.querySelector('dialog[open]')) return;
+    e.preventDefault(); if (!space) { space = true; used = false; document.body.classList.add('space'); }
+  });
+  addEventListener('keyup', e => {
+    if (e.code !== 'Space' || !space) return; space = false; document.body.classList.remove('space');
+    if (!used) v.scrollBy({ top: v.clientHeight * .88 * (e.shiftKey ? -1 : 1), behavior: 'smooth' }); // 끌지 않고 누르기만 하면 원래처럼 한 화면 넘김
+  });
+  addEventListener('click', e => { if (e.detail) e.target.closest?.('#top button, #side button, #tabs button, .subopts button')?.blur(); }); // 마우스로 누른 버튼에 초점이 남아 스페이스를 가로채지 않게
+  addEventListener('blur', () => { space = false; document.body.classList.remove('space'); });
+})();
 $('fSize').addEventListener('change', () => {
   const [p, a] = S.selAnnot != null ? findAnnot(S.selAnnot) : []; if (a && a.type === 'text') change(() => { a.size = +$('fSize').value || a.size; });
 });
@@ -2530,7 +2577,8 @@ addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !e.target.closest('dialog, [contenteditable]')) { e.preventDefault(); if (S.pages.length) openFind(); return; }
   if (e.key === 'F3' && S.find) { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); return; }
   if (e.target.closest('input, [contenteditable], dialog') || $('merge').open) return;
-  const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
+  // 한글 입력 상태에서도 단축키가 되게 글쇠 위치로 판단
+  const k = /^Key[A-Z]$/.test(e.code || '') && !/^[a-z]$/i.test(e.key) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
   if (c && k === 'o') { e.preventDefault(); pickOpen(); }
   else if (c && k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); }
   else if (c && k === 'p') { e.preventDefault(); print(); }
@@ -2552,7 +2600,7 @@ addEventListener('keydown', e => {
   else if (k === 'escape' && S.selImg) { const pid = +S.selImg.split(':')[0]; S.selImg = null; const pp = pageOf(pid); if (pp) drawOverlay(pp); }
   else if (k === 'escape') { if (S.selAnnot != null) selectAnnot(null); else if (S.tool !== 'select') setTool('select'); }
   else if (!c && !e.altKey) {
-    const m = { v: 'select', t: 'text', e: 'edit', w: 'white', h: 'hl' }[k]; if (m) setTool(m);
+    const m = { v: 'select', t: 'text', e: 'edit', w: 'white', h: 'hl', g: 'hand' }[k]; if (m) setTool(m);
     if (k === 'pagedown' || k === 'pageup') return;
   }
 });
@@ -2750,6 +2798,6 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 setTool('select'); updateButtons(); setTitle();
-const APP_VER = 'v34'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
+const APP_VER = 'v35'; $('stMsg').title = APP_VER; $('status').insertAdjacentHTML('beforeend', `<span style="opacity:.6">${APP_VER}</span>`);
 window.__pdft = { mgOpen, get S() { return S; }, buildPdf, openFile, getLines, useLine, spGroups, SP, setTool, refresh }; // 점검용
 requestAnimationFrame(() => moveInd($('tools'))); document.fonts?.ready.then(() => moveInd($('tools')));
